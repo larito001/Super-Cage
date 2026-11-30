@@ -9,7 +9,7 @@ import { useWindowVisibility } from "./window-visibility";
 import { sameState } from "./workspace-state.mjs";
 import "./host-plugins.css";
 import { activeInterfaceLanguage, translate, useTranslation } from "./interface-language.mjs";
-import { formatMarketAuthor, localizedPluginText } from "./plugin-i18n.mjs";
+import { formatMarketAuthor, localizedPluginText, localizedSettingText, localizedViewTitle } from "./plugin-i18n.mjs";
 import { localizeBackendMessage } from "./backend-message.mjs";
 
 const permissions = {
@@ -63,10 +63,11 @@ function contributions(item) {
   for (const view of contributes.views || []) {
     const hosts = [...new Set((view.open_urls || []).map(urlHost))];
     const floating = view.presentation === "floating";
+    const viewTitle = localizedViewTitle(item, view.id, activeInterfaceLanguage()) || view.title || view.id;
     list.push({
       key: `view:${view.id}`,
       icon: PanelLeft,
-      title: floating ? translate("浮窗「{0}」", view.title || view.id) : translate("页面「{0}」", view.title || view.id),
+      title: floating ? translate("浮窗「{0}」", viewTitle) : translate("页面「{0}」", viewTitle),
       text: floating
         ? (hosts.length
           ? translate("在工作台上打开一个可拖动的半透明浮窗。浮窗在隔离的框架中运行，只能使用这个插件自己的工具。它可以在内置浏览器中打开：{0}。", hosts.join(", "))
@@ -391,9 +392,11 @@ export function pluginPages(model) {
     if (plugin.enabled === false || !plugin.supported || plugin.problem || plugin.needs_settings) continue;
     for (const view of plugin.contributes?.views || []) {
       if (!view.url) continue;
-      const title = !view.title || (plugin.display_name && view.title === plugin.display_name)
-        ? pluginTitle(plugin)
-        : view.title;
+      const localizedTitle = localizedViewTitle(plugin, view.id, activeInterfaceLanguage());
+      const title = localizedTitle
+        || (!view.title || (plugin.display_name && view.title === plugin.display_name)
+          ? pluginTitle(plugin)
+          : view.title);
       pages.push({
         key: `${plugin.name}/${view.id}`,
         plugin: plugin.name,
@@ -786,8 +789,9 @@ function Grants({ model, plugin, onConfirm }) {
 // PluginSettings is the form for the values a plugin asks the user for. The
 // app never sends a secret back: one that is set shows as such and can only
 // be replaced or cleared.
-function PluginSettings({ model, plugin, onConfirm }) {
+function PluginSettings({ model, plugin, listing = null, onConfirm }) {
   const tr = useTranslation();
+  const language = activeInterfaceLanguage();
   const { busy, change } = model;
   const settings = plugin.settings || [];
   const [values, setValues] = useState(() => Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])));
@@ -819,9 +823,11 @@ function PluginSettings({ model, plugin, onConfirm }) {
       {settings.map(item => {
         const id = `plugin-setting-${plugin.name}-${item.id}`, clearing = cleared.includes(item.id);
         const value = values[item.id] || "";
+        const title = localizedSettingText(plugin, item.id, "title", language, listing) || item.title;
+        const description = localizedSettingText(plugin, item.id, "description", language, listing) || item.description;
         return <div key={item.id} className="plugin-setting">
-          <label htmlFor={id}><strong>{item.title}</strong>{item.required && <em>{tr("必填")}</em>}</label>
-          {item.description && <p>{item.description}</p>}
+          <label htmlFor={id}><strong>{title}</strong>{item.required && <em>{tr("必填")}</em>}</label>
+          {description && <p>{description}</p>}
           {item.type === "secret" ? <div className="plugin-setting-row">
             <input id={id} type="password" autoComplete="new-password" spellCheck={false} maxLength={8192} disabled={Boolean(busy)}
               value={secrets[item.id] || ""} placeholder={item.set && !clearing ? tr("已设置，留空保持不变") : tr("未设置")}
@@ -871,13 +877,13 @@ function Detail({ model, name, onConfirm, onPage }) {
   const tools = plugin?.tools || [];
   const declared = (plugin || offer).permissions || [];
   const added = contributions(plugin || offer);
-  // The open-source project and requirements the market says the plugin has.
+  // The open-source project and requirements the market (or local source.json) says the plugin has.
   const listing = offer || entry.listing;
-  const upstream = listing?.source;
+  const upstream = listing?.source || plugin?.source;
   const runtimeLabel = listing?.runtime ? runtimeNames[listing.runtime] || listing.runtime : "";
   const platformList = listing?.platforms?.length ? listing.platforms.map(p => platformNames[p] || p).join(tr("、")) : "";
   const separator = view.directory.includes("\\") ? "\\" : "/";
-  const installing = busy === `install:${name}`, removing = busy === `remove:${name}`, switching = busy === `switch:${name}`;
+  const installing = busy === `install:${name}`, removing = busy === `remove:${name}`, switching = busy === `switch:${name}`, reloading = busy === `reload:${name}`;
   const on = plugin?.enabled !== false;
   const pluginProviders = pluginProvidersMap(plugin);
   const globalProviders = globalProvidersMap(view);
@@ -931,6 +937,10 @@ function Detail({ model, name, onConfirm, onPage }) {
             </button>}
             {plugin && !offer && plugin.default_update && <button type="button" className="primary" disabled={Boolean(busy)} onClick={updateDefault}>
               {busy === `restore:${name}` ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{busy === `restore:${name}` ? tr("正在更新…") : tr("更新到 {0}", plugin.default_update)}
+            </button>}
+            {plugin && on && !plugin.built_in && (view.enabled || plugin.kind === "guest") && <button type="button" disabled={Boolean(busy)}
+              onClick={() => change({ plugin: name, reload: true }, `reload:${name}`)}>
+              <RefreshCw size={15} className={reloading ? "spin" : undefined} />{reloading ? tr("正在重新加载…") : tr("重新加载")}
             </button>}
             {plugin && !plugin.built_in && <button type="button" disabled={Boolean(busy)} onClick={remove}>
               {removing ? <LoaderCircle size={15} className="spin" /> : <Trash2 size={15} />}{removing ? tr("正在卸载…") : tr("卸载")}
@@ -994,7 +1004,7 @@ function Detail({ model, name, onConfirm, onPage }) {
       </nav>
       <div className="plugin-page-body">
         <div className="plugin-page-main" role="tabpanel">
-          {tab === "settings" && plugin?.settings?.length ? <PluginSettings key={JSON.stringify(plugin.settings)} model={model} plugin={plugin} onConfirm={onConfirm} />
+          {tab === "settings" && plugin?.settings?.length ? <PluginSettings key={JSON.stringify(plugin.settings)} model={model} plugin={plugin} listing={listing} onConfirm={onConfirm} />
           : tab === "contributions" && added.length ? <>
             <p className="plugin-page-lead">{tr("除了提供给 AI 助手的工具，插件还会在应用中添加这些内容。")}</p>
             <ul className="plugin-permission-list">

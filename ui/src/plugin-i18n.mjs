@@ -25,6 +25,22 @@ export function localizedPluginText(item, field, language, fallbackSource = null
   return "";
 }
 
+export function localizedSettingText(item, settingId, field, language, fallbackSource = null) {
+  const own = pickPluginLocale(item?.i18n, language)?.settings?.[settingId]?.[field]?.trim();
+  if (own) return own;
+  const fallback = fallbackSource ? pickPluginLocale(fallbackSource?.i18n, language)?.settings?.[settingId]?.[field]?.trim() : "";
+  if (fallback) return fallback;
+  return "";
+}
+
+export function localizedViewTitle(item, viewId, language, fallbackSource = null) {
+  const own = pickPluginLocale(item?.i18n, language)?.views?.[viewId]?.trim();
+  if (own) return own;
+  const fallback = fallbackSource ? pickPluginLocale(fallbackSource?.i18n, language)?.views?.[viewId]?.trim() : "";
+  if (fallback) return fallback;
+  return "";
+}
+
 export function formatMarketAuthor(author, translateFn) {
   if (author?.official) return translateFn("SuperCage 官方");
   const name = author?.name?.trim();

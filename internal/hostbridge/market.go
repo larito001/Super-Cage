@@ -127,16 +127,27 @@ type MarketAuthor struct {
 	Official bool   `json:"official,omitempty"`
 }
 
-// LocalizedText is a plugin's display name and description in one language.
-type LocalizedText struct {
-	DisplayName string `json:"displayName,omitempty"`
+// LocalizedSetting is a setting's localized title and description.
+type LocalizedSetting struct {
+	Title       string `json:"title,omitempty"`
 	Description string `json:"description,omitempty"`
 }
 
+// LocalizedText is a plugin's localized display name, description, settings and views in one language.
+type LocalizedText struct {
+	DisplayName string                      `json:"displayName,omitempty"`
+	Description string                      `json:"description,omitempty"`
+	Settings    map[string]LocalizedSetting `json:"settings,omitempty"`
+	Views       map[string]string           `json:"views,omitempty"`
+}
+
 // I18nFile is the optional translation table kept beside plugin.json.
+// SourceFile is the optional upstream project metadata kept beside plugin.json.
 const (
-	I18nFile  = "i18n.json"
-	I18nLimit = 256 << 10
+	I18nFile    = "i18n.json"
+	I18nLimit   = 256 << 10
+	SourceFile  = "source.json"
+	SourceLimit = 16 << 10
 )
 
 var localeTag = regexp.MustCompile(`^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$`)
@@ -165,7 +176,42 @@ func sanitizeI18n(raw map[string]LocalizedText) map[string]LocalizedText {
 		if desc, ok := plainText(entry.Description, 600); ok {
 			item.Description = desc
 		}
-		if item.DisplayName == "" && item.Description == "" {
+		if len(entry.Settings) > 0 {
+			cleanSettings := make(map[string]LocalizedSetting, len(entry.Settings))
+			for id, setting := range entry.Settings {
+				if !validID(id) {
+					continue
+				}
+				var cleaned LocalizedSetting
+				if title, ok := plainText(setting.Title, 80); ok {
+					cleaned.Title = title
+				}
+				if desc, ok := plainText(setting.Description, 500); ok {
+					cleaned.Description = desc
+				}
+				if cleaned.Title != "" || cleaned.Description != "" {
+					cleanSettings[id] = cleaned
+				}
+			}
+			if len(cleanSettings) > 0 {
+				item.Settings = cleanSettings
+			}
+		}
+		if len(entry.Views) > 0 {
+			cleanViews := make(map[string]string, len(entry.Views))
+			for id, title := range entry.Views {
+				if !validID(id) {
+					continue
+				}
+				if cleaned, ok := plainText(title, 80); ok {
+					cleanViews[id] = cleaned
+				}
+			}
+			if len(cleanViews) > 0 {
+				item.Views = cleanViews
+			}
+		}
+		if item.DisplayName == "" && item.Description == "" && len(item.Settings) == 0 && len(item.Views) == 0 {
 			continue
 		}
 		clean[code] = item
@@ -193,6 +239,25 @@ func LoadI18n(dir string) map[string]LocalizedText {
 		return nil
 	}
 	return sanitizeI18n(raw)
+}
+
+// LoadSource reads the optional source.json inside an installed plugin folder.
+// Missing, linked or invalid files yield nil so plugins still load cleanly.
+func LoadSource(dir string) *Source {
+	file := filepath.Join(dir, SourceFile)
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > SourceLimit {
+		return nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil
+	}
+	var src Source
+	if err := json.Unmarshal(data, &src); err != nil || !src.valid() {
+		return nil
+	}
+	return &src
 }
 
 // FetchIcon downloads the entry's picture and returns it with its media type.

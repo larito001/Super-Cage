@@ -835,15 +835,79 @@ type LoadOptions struct {
 	GuestOnly bool
 }
 
-// LoadPlugins starts every plugin found in the subdirectories of dir that
-// supports this system. A plugin that fails to load, or offers a tool or prompt
-// name already taken, is left out and reported; the others still load. Not
-// started either: those turned off, those this application cannot run (see
+// LoadPlugin loads and starts a single named plugin folder under dir using the
+// same validation and name-collision checks as LoadPlugins. A disabled,
+// view-only, or inapplicable plugin returns (nil, nil). A plugin waiting for a
+// project directory returns both the non-running External and the error.
+func LoadPlugin(ctx context.Context, dir, name string, options LoadOptions) (*External, error) {
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return nil, fmt.Errorf("%s: invalid plugin name", name)
+	}
+	path := filepath.Join(dir, name)
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, nil
+	}
+	manifest, err := LoadManifest(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	if manifest.Name != name {
+		return nil, fmt.Errorf("%s: the directory must be named after the plugin, %s", name, manifest.Name)
+	}
+	if !manifest.Supported() || slices.Contains(options.Off, manifest.Name) || manifest.Unavailable(options.Version, true) == NeedsNewerApplication {
+		return nil, nil
+	}
+	if manifest.Unavailable(options.Version, options.Guest != nil) != "" || len(manifest.serverCommand()) == 0 {
+		return nil, nil
+	}
+	if options.GuestOnly && manifest.Kind != KindGuest {
+		return nil, nil
+	}
+	plugin := &External{Manifest: manifest, Dir: path, ProjectDir: options.ProjectDir, Approve: options.Approve}
+	if manifest.Kind == KindGuest {
+		plugin.Spawn = func(ctx context.Context) (*exec.Cmd, error) { return options.Guest(ctx, manifest, path) }
+	} else if options.Env != nil {
+		plugin.Env = func(ctx context.Context) ([]string, error) { return options.Env(ctx, manifest) }
+	}
+	if err := plugin.Start(ctx); err != nil {
+		if _, waiting := errors.AsType[*MissingProjectDirError](err); waiting {
+			return plugin, err
+		}
+		return nil, err
+	}
+	for _, tool := range plugin.Tools() {
+		if slices.Contains(options.Taken, tool) {
+			plugin.Close()
+			return nil, fmt.Errorf("plugin %s: tool name %s is already in use", manifest.Name, tool)
+		}
+	}
+	for _, prompt := range plugin.Prompts() {
+		if slices.Contains(options.TakenPrompts, prompt) {
+			plugin.Close()
+			return nil, fmt.Errorf("plugin %s: prompt name %s is already in use", manifest.Name, prompt)
+		}
+	}
+	return plugin, nil
+}
+
+// LoadPlugins loads every valid plugin folder under dir.
+// A folder whose manifest is broken, whose program fails to start, or whose
+// tool name is already taken is left out and reported; the others still load.
+// Not started either: those turned off, those this application cannot run (see
 // Unavailable), and a plugin handling a link scheme that one loaded before
 // it already handles. A plugin that needs a project folder while none is
 // open is reported and returned without running, so it can be restarted.
 func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*External, []error) {
-	taken, takenPrompts, off, version, approve := options.Taken, options.TakenPrompts, options.Off, options.Version, options.Approve
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -853,74 +917,26 @@ func LoadPlugins(ctx context.Context, dir string, options LoadOptions) ([]*Exter
 	}
 	var loaded []*External
 	var failures []error
-	names := slices.Clone(taken)
-	promptNames := slices.Clone(takenPrompts)
+	opts := options
+	opts.Taken = slices.Clone(options.Taken)
+	opts.TakenPrompts = slices.Clone(options.TakenPrompts)
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-		path := filepath.Join(dir, entry.Name())
-		manifest, err := LoadManifest(path)
+		plugin, err := LoadPlugin(ctx, dir, entry.Name(), opts)
 		if err != nil {
-			if !os.IsNotExist(err) {
-				failures = append(failures, fmt.Errorf("%s: %w", entry.Name(), err))
-			}
-			continue
-		}
-		if manifest.Name != entry.Name() {
-			failures = append(failures, fmt.Errorf("%s: the directory must be named after the plugin, %s", entry.Name(), manifest.Name))
-			continue
-		}
-		if !manifest.Supported() || slices.Contains(off, manifest.Name) || manifest.Unavailable(version, true) == NeedsNewerApplication {
-			continue
-		}
-		if manifest.Unavailable(version, options.Guest != nil) != "" || len(manifest.serverCommand()) == 0 {
-			continue
-		}
-		if options.GuestOnly && manifest.Kind != KindGuest {
-			continue
-		}
-		plugin := &External{Manifest: manifest, Dir: path, ProjectDir: options.ProjectDir, Approve: approve}
-		if manifest.Kind == KindGuest {
-			plugin.Spawn = func(ctx context.Context) (*exec.Cmd, error) { return options.Guest(ctx, manifest, path) }
-		} else if options.Env != nil {
-			plugin.Env = func(ctx context.Context) ([]string, error) { return options.Env(ctx, manifest) }
-		}
-		if err := plugin.Start(ctx); err != nil {
 			failures = append(failures, err)
-			// One that needs a project folder waits, not running, for the
-			// next project to be opened (see Restart).
-			if _, waiting := errors.AsType[*MissingProjectDirError](err); waiting {
+			if plugin != nil {
 				loaded = append(loaded, plugin)
 			}
 			continue
 		}
-		clash := ""
-		for _, tool := range plugin.Tools() {
-			if slices.Contains(names, tool) {
-				clash = tool
-				break
-			}
-		}
-		if clash != "" {
-			plugin.Close()
-			failures = append(failures, fmt.Errorf("plugin %s: tool name %s is already in use", manifest.Name, clash))
+		if plugin == nil {
 			continue
 		}
-		promptClash := ""
-		for _, prompt := range plugin.Prompts() {
-			if slices.Contains(promptNames, prompt) {
-				promptClash = prompt
-				break
-			}
-		}
-		if promptClash != "" {
-			plugin.Close()
-			failures = append(failures, fmt.Errorf("plugin %s: prompt name %s is already in use", manifest.Name, promptClash))
-			continue
-		}
-		names = append(names, plugin.Tools()...)
-		promptNames = append(promptNames, plugin.Prompts()...)
+		opts.Taken = append(opts.Taken, plugin.Tools()...)
+		opts.TakenPrompts = append(opts.TakenPrompts, plugin.Prompts()...)
 		loaded = append(loaded, plugin)
 	}
 	return loaded, failures

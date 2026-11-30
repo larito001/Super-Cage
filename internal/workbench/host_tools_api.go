@@ -38,8 +38,9 @@ type hostPluginView struct {
 	Default       bool                 `json:"default,omitempty"`
 	DefaultUpdate string               `json:"default_update,omitempty"`
 	// Icon says the plugin has a picture, served by the icon route.
-	Icon      bool `json:"icon,omitempty"`
-	Supported bool `json:"supported"`
+	Icon      bool               `json:"icon,omitempty"`
+	Source    *hostbridge.Source `json:"source,omitempty"`
+	Supported bool               `json:"supported"`
 	// Always says calls to the plugin's tools are allowed without asking.
 	// AlwaysProjects, for the built-in plugin, are the folders in which
 	// commands are.
@@ -246,8 +247,10 @@ func (s *Server) hostToolsView() hostToolsView {
 		}
 		unavailable := manifest.Unavailable(version.Version, true)
 		_, isDefault := hostbridge.DefaultPluginByName(manifest.Name)
+		pluginDir := filepath.Join(view.Directory, entry.Name())
 		plugin := hostPluginView{Name: manifest.Name, DisplayName: manifest.DisplayName, Version: manifest.Version, Description: manifest.Description,
-			I18n:        hostbridge.LoadI18n(filepath.Join(view.Directory, entry.Name())),
+			I18n:        hostbridge.LoadI18n(pluginDir),
+			Source:      hostbridge.LoadSource(pluginDir),
 			Categories:  hostbridge.ShownCategories(manifest.Categories),
 			Permissions: manifest.Permissions, Kind: manifest.Kind, Contributes: hostContributes(manifest.Contributes),
 			Default: isDefault, DefaultUpdate: s.defaultPluginUpdateVersion(manifest.Name, manifest.Version),
@@ -636,20 +639,33 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		s.forgetPluginSettings(body.Remove)
 		s.markDefaultPluginDismissed(body.Remove, true)
 	}
+	// Reloading one named plugin replaces only that plugin in place when host
+	// tools are already running, leaving other plugins and in-flight calls intact.
+	singleReloaded := false
+	if body.Reload && body.Plugin != "" && body.Install == "" && body.RestoreDefault == "" && body.Remove == "" && body.On == nil && body.Settings == nil {
+		handled, err := s.reloadSingleHostPlugin(r.Context(), body.Plugin)
+		if err != nil {
+			requestError(w, err)
+			return
+		}
+		singleReloaded = handled
+	}
 	// New settings reach a program only when it starts again.
-	if body.Reload || body.Install != "" || body.RestoreDefault != "" || body.Plugin != "" && (body.On != nil || body.Settings != nil) {
+	if (!singleReloaded && body.Reload) || body.Install != "" || body.RestoreDefault != "" || body.Plugin != "" && (body.On != nil || body.Settings != nil) {
 		s.closeHostTools()
 	}
-	if ready || !s.hostToolsView().Enabled {
-		s.ensureHostTools()
-		if providersChanged {
+	if !singleReloaded {
+		if ready || !s.hostToolsView().Enabled {
+			s.ensureHostTools()
+			if providersChanged {
+				s.updateRunningHostToolsClientTokens()
+			}
+			if providersChanged && ready && s.hostToolsServing() {
+				s.syncHostToolsConfigNow(r.Context())
+			}
+		} else if providersChanged {
 			s.updateRunningHostToolsClientTokens()
 		}
-		if providersChanged && ready && s.hostToolsServing() {
-			s.syncHostToolsConfigNow(r.Context())
-		}
-	} else if providersChanged {
-		s.updateRunningHostToolsClientTokens()
 	}
 	jsonReply(w, s.hostToolsView())
 }

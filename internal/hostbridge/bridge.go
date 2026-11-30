@@ -70,6 +70,7 @@ type Bridge struct {
 	token           string
 	listener        net.Listener
 	server          *http.Server
+	baseMu          sync.RWMutex
 	base            []Plugin
 	ephemeralMu     sync.RWMutex
 	ephemeral       []Plugin
@@ -130,7 +131,10 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 			}
 			plugin.Register(server)
 		}
-		for _, plugin := range b.base {
+		b.baseMu.RLock()
+		base := append([]Plugin(nil), b.base...)
+		b.baseMu.RUnlock()
+		for _, plugin := range base {
 			registerOne(plugin)
 		}
 		b.ephemeralMu.RLock()
@@ -149,10 +153,36 @@ func Start(token string, plugins ...Plugin) (*Bridge, error) {
 	return b, nil
 }
 
+// ReplaceBase atomically replaces, appends, or removes the base plugin with
+// the given canonical plugin name without disturbing other running plugins.
+func (b *Bridge) ReplaceBase(name string, next Plugin) {
+	b.baseMu.Lock()
+	defer b.baseMu.Unlock()
+	replaced := false
+	out := make([]Plugin, 0, len(b.base)+1)
+	for _, plugin := range b.base {
+		if id, ok := plugin.(identifiedPlugin); ok && id.PluginName() == name {
+			if next != nil && !replaced {
+				out = append(out, next)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, plugin)
+	}
+	if next != nil && !replaced {
+		out = append(out, next)
+	}
+	b.base = out
+}
+
 // BaseToolNames returns the tool names currently registered by base plugins.
 func (b *Bridge) BaseToolNames() map[string]bool {
+	b.baseMu.RLock()
+	base := append([]Plugin(nil), b.base...)
+	b.baseMu.RUnlock()
 	taken := map[string]bool{}
-	for _, plugin := range b.base {
+	for _, plugin := range base {
 		if named, ok := plugin.(namedPlugin); ok {
 			for _, name := range named.Tools() {
 				taken[name] = true
@@ -164,8 +194,11 @@ func (b *Bridge) BaseToolNames() map[string]bool {
 
 // BasePromptNames returns the prompt names currently registered by base plugins.
 func (b *Bridge) BasePromptNames() map[string]bool {
+	b.baseMu.RLock()
+	base := append([]Plugin(nil), b.base...)
+	b.baseMu.RUnlock()
 	taken := map[string]bool{}
-	for _, plugin := range b.base {
+	for _, plugin := range base {
 		if named, ok := plugin.(namedPromptPlugin); ok {
 			for _, name := range named.Prompts() {
 				taken[name] = true

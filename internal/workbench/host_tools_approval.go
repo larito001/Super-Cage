@@ -55,10 +55,33 @@ func (a *hostApprovals) approve(ctx context.Context, request hostbridge.CommandR
 		"允许 AI 助手在这台电脑上运行命令？", hostApprovalMessage(request), prompt)
 }
 
+func (a *hostApprovals) setPlugin(name string, perms []string, unasked bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.permissions == nil {
+		a.permissions = map[string][]string{}
+	}
+	if perms == nil && !unasked {
+		delete(a.permissions, name)
+		delete(a.unasked, name)
+		return
+	}
+	a.permissions[name] = append([]string(nil), perms...)
+	if unasked {
+		a.unasked[name] = true
+	} else {
+		delete(a.unasked, name)
+	}
+}
+
 // approveTool asks about one call to a plugin's tool. "Always" covers that
 // plugin for as long as it declares no further permission.
 func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.ToolRequest) error {
-	if a.unasked[request.Plugin] {
+	a.mu.Lock()
+	unasked := a.unasked[request.Plugin]
+	perms := append([]string(nil), a.permissions[request.Plugin]...)
+	a.mu.Unlock()
+	if unasked {
 		return nil
 	}
 	forceAsk := a.neverAlways[request.Plugin+"/"+request.Tool]
@@ -77,7 +100,7 @@ func (a *hostApprovals) approveTool(ctx context.Context, request hostbridge.Tool
 	if forceAsk {
 		footer = "\n\n此敏感控制操作不支持始终允许，每次执行均需由你确认。"
 	}
-	return a.decideWithOptions(ctx, hostGrantPlugin+request.Plugin, a.permissions[request.Plugin], request.Arguments, len(request.Arguments),
+	return a.decideWithOptions(ctx, hostGrantPlugin+request.Plugin, perms, request.Arguments, len(request.Arguments),
 		title,
 		"插件「"+request.Plugin+"」\n工具　"+request.Tool+source+"\n\n"+request.Arguments+footer, prompt, forceAsk)
 }

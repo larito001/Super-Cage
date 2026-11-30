@@ -41,10 +41,11 @@ var hostToolsRelayScript string
 // hostTools is the running tool server and the SSH process that forwards the
 // environment's port to it.
 type hostTools struct {
-	bridge  *hostbridge.Bridge
-	control *workspaceControlBridge
-	plugins []*hostbridge.External
-	jobs    *hostbridge.Jobs
+	bridge    *hostbridge.Bridge
+	control   *workspaceControlBridge
+	approvals *hostApprovals
+	plugins   []*hostbridge.External
+	jobs      *hostbridge.Jobs
 	// problems are the reasons plugins were left out, for the user to read.
 	problems        []string
 	pluginProblems  map[string]string
@@ -332,7 +333,7 @@ func (s *Server) startHostTools(serving bool) error {
 			approvals.unasked[plugin.Manifest.Name] = true
 		}
 	}
-	tools := &hostTools{cancel: cancel, ctx: ctx, done: make(chan struct{}), control: control, plugins: external, jobs: jobs,
+	tools := &hostTools{cancel: cancel, ctx: ctx, done: make(chan struct{}), control: control, approvals: approvals, plugins: external, jobs: jobs,
 		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, awaitingUnlock: awaitingUnlock}
 	s.stopSecretPluginsOnLock(tools)
 	if !serving {
@@ -659,6 +660,106 @@ func (s *Server) checkRestartedToolNames(tools *hostTools, restarted *hostbridge
 	return nil
 }
 
+// reloadSingleHostPlugin reloads one named plugin folder in place without
+// restarting other running plugins or interrupting the SSH forward. It returns
+// (false, nil) when a full reload is required instead (for example when host
+// tools are not yet running or for built-in/workspace-control plugins).
+func (s *Server) reloadSingleHostPlugin(reqCtx context.Context, name string) (bool, error) {
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return false, errors.New("插件名称无效")
+	}
+	if name == hostCommandsPlugin || name == workspaceControlPlugin {
+		return false, nil
+	}
+	s.mu.Lock()
+	tools := s.hostTools
+	off := hostPluginsOff(s.preferences)
+	s.mu.Unlock()
+	if tools == nil || tools.ctx == nil || tools.ctx.Err() != nil {
+		return false, nil
+	}
+	if reqCtx.Err() != nil {
+		return false, reqCtx.Err()
+	}
+
+	s.projectPluginRestarts.Lock()
+	defer s.projectPluginRestarts.Unlock()
+
+	s.mu.Lock()
+	if s.hostTools != tools || tools.ctx.Err() != nil {
+		s.mu.Unlock()
+		return false, nil
+	}
+	var old *hostbridge.External
+	taken := []string{"run_command", "command_job"}
+	takenPrompts := []string{hostCommandsPlugin}
+	kept := make([]*hostbridge.External, 0, len(tools.plugins))
+	for _, plugin := range tools.plugins {
+		if plugin.Manifest.Name == name {
+			old = plugin
+			continue
+		}
+		kept = append(kept, plugin)
+		taken = append(taken, plugin.Tools()...)
+		takenPrompts = append(takenPrompts, plugin.Prompts()...)
+	}
+	tools.plugins = kept
+	s.mu.Unlock()
+
+	if tools.bridge != nil {
+		tools.bridge.ReplaceBase(name, nil)
+	}
+	if old != nil {
+		old.Close()
+	}
+
+	var approve func(context.Context, hostbridge.ToolRequest) error
+	if tools.approvals != nil {
+		approve = tools.approvals.approveTool
+	}
+	next, loadErr := hostbridge.LoadPlugin(tools.ctx, filepath.Join(s.profile, "plugins"), name, hostbridge.LoadOptions{
+		Taken:        taken,
+		TakenPrompts: takenPrompts,
+		Off:          off,
+		Version:      version.Version,
+		ProjectDir:   s.hostActiveProjectDir(),
+		Approve:      approve,
+		Guest:        s.guestPluginCommand,
+		GuestOnly:    !tools.serving,
+		Env:          s.workspaceControlPluginEnv(tools.control),
+	})
+
+	if tools.ctx.Err() != nil {
+		if next != nil {
+			next.Close()
+		}
+		return true, nil
+	}
+
+	if next != nil {
+		if tools.approvals != nil {
+			unasked := next.Manifest.Kind == hostbridge.KindGuest && len(next.Manifest.Permissions) == 0
+			tools.approvals.setPlugin(name, next.Manifest.Permissions, unasked)
+		}
+		s.mu.Lock()
+		tools.plugins = append(tools.plugins, next)
+		s.mu.Unlock()
+		if tools.bridge != nil {
+			tools.bridge.ReplaceBase(name, next)
+		}
+	} else if tools.approvals != nil {
+		tools.approvals.setPlugin(name, nil, false)
+	}
+	s.recordProjectPluginProblem(tools, name, loadErr)
+	if loadErr != nil && errors.Is(loadErr, errPluginSecretsLocked) {
+		s.mu.Lock()
+		tools.awaitingUnlock = true
+		s.mu.Unlock()
+	}
+	diagnostics.Log("info", "host-tools", fmt.Sprintf("reloaded single plugin=%s loaded=%t error=%v", name, next != nil && next.Running(), loadErr))
+	return true, nil
+}
+
 // recordProjectPluginProblem updates what the plugins page says about a
 // restarted plugin.
 func (s *Server) recordProjectPluginProblem(tools *hostTools, name string, err error) {
@@ -671,18 +772,32 @@ func (s *Server) recordProjectPluginProblem(tools *hostTools, name string, err e
 	if problems == nil {
 		problems = map[string]string{}
 	}
+	missingPrograms := maps.Clone(tools.missingPrograms)
+	if missingPrograms == nil {
+		missingPrograms = map[string]string{}
+	}
+	delete(missingPrograms, name)
 	var missing *hostbridge.MissingProgramError
+	var noSettings *hostbridge.MissingSettingsError
 	switch {
 	case err == nil:
 		delete(problems, name)
+	case errors.As(err, &noSettings):
+		problems[name] = pluginSettingsMissingMessage(noSettings.Settings)
 	case errors.As(err, new(*hostbridge.MissingProjectDirError)):
 		problems[name] = hostPluginNeedsProject
 	case errors.As(err, &missing):
+		missingPrograms[name] = missing.Program
 		problems[name] = missingProgramMessage(missing.Program)
 	default:
-		problems[name] = err.Error()
+		text := err.Error()
+		if rest, ok := strings.CutPrefix(text, "plugin "+name+": "); ok {
+			text = rest
+		}
+		problems[name] = text
 	}
 	tools.pluginProblems = problems
+	tools.missingPrograms = missingPrograms
 	// The page's list of problems, without what it said about this plugin.
 	list := slices.DeleteFunc(slices.Clone(tools.problems), func(text string) bool {
 		return strings.HasPrefix(text, name+"：") || strings.HasPrefix(text, "plugin "+name+" ") || strings.HasPrefix(text, "plugin "+name+":")

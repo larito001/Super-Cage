@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { formatMarketAuthor, localizedPluginText, pickPluginLocale } from "./plugin-i18n.mjs";
+import { formatMarketAuthor, localizedPluginText, localizedSettingText, localizedViewTitle, pickPluginLocale } from "./plugin-i18n.mjs";
 
 test("pickPluginLocale matches exact, case-insensitive, and primary subtag", () => {
   const i18n = {
@@ -29,4 +29,20 @@ test("formatMarketAuthor shows official label, raw GitHub login, or fallback", (
   assert.equal(formatMarketAuthor({ name: " caihao373-star " }, tr), "caihao373-star");
   assert.equal(formatMarketAuthor(null, tr), "[作者未注明]");
   assert.equal(formatMarketAuthor({ name: "  " }, tr), "[作者未注明]");
+});
+
+test("localizedSettingText and localizedViewTitle resolve localized strings with fallback", () => {
+  const plugin = {
+    i18n: {
+      "zh-CN": {
+        settings: { repos: { title: "允许管理的仓库", description: "填写仓库路径" } },
+        views: { workbench: "Git 仓库管理" },
+      },
+    },
+  };
+  assert.equal(localizedSettingText(plugin, "repos", "title", "zh-CN"), "允许管理的仓库");
+  assert.equal(localizedSettingText(plugin, "repos", "description", "zh-CN"), "填写仓库路径");
+  assert.equal(localizedSettingText(plugin, "repos", "title", "fr"), "");
+  assert.equal(localizedViewTitle(plugin, "workbench", "zh-CN"), "Git 仓库管理");
+  assert.equal(localizedViewTitle(plugin, "workbench", "fr"), "");
 });

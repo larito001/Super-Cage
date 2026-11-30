@@ -348,17 +348,46 @@ func TestLoadI18nReadsPlainFileOnly(t *testing.T) {
 	if got := LoadI18n(dir); got != nil {
 		t.Fatalf("missing i18n.json should return nil, got %+v", got)
 	}
-	if err := os.WriteFile(filepath.Join(dir, I18nFile), []byte(`{"zh-CN":{"displayName":"时钟","description":"显示当前时间。"},"bad!":{"description":"skip"}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, I18nFile), []byte(`{"zh-CN":{"displayName":"时钟","description":"显示当前时间。","settings":{"url":{"title":"服务地址","description":"填写地址"}},"views":{"main":"主面板"}},"bad!":{"description":"skip"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := LoadI18n(dir)
-	if len(got) != 1 || got["zh-CN"].DisplayName != "时钟" || got["zh-CN"].Description != "显示当前时间。" {
+	if len(got) != 1 || got["zh-CN"].DisplayName != "时钟" || got["zh-CN"].Description != "显示当前时间。" ||
+		got["zh-CN"].Settings["url"].Title != "服务地址" || got["zh-CN"].Settings["url"].Description != "填写地址" ||
+		got["zh-CN"].Views["main"] != "主面板" {
 		t.Fatalf("unexpected LoadI18n result: %+v", got)
 	}
 	linkDir := t.TempDir()
 	if err := os.Symlink(filepath.Join(dir, I18nFile), filepath.Join(linkDir, I18nFile)); err == nil {
 		if linked := LoadI18n(linkDir); linked != nil {
 			t.Fatalf("symlinked i18n.json must be ignored, got %+v", linked)
+		}
+	}
+}
+
+func TestLoadSourceReadsValidPlainFileOnly(t *testing.T) {
+	dir := t.TempDir()
+	if got := LoadSource(dir); got != nil {
+		t.Fatalf("missing source.json should return nil, got %+v", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, SourceFile), []byte(`{"project":"CoplayDev/unity-mcp","license":"MIT","url":"https://github.com/CoplayDev/unity-mcp"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := LoadSource(dir)
+	if got == nil || got.Project != "CoplayDev/unity-mcp" || got.License != "MIT" || got.URL != "https://github.com/CoplayDev/unity-mcp" {
+		t.Fatalf("unexpected LoadSource result: %+v", got)
+	}
+	badDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badDir, SourceFile), []byte(`{"project":"bad","url":"http://example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if bad := LoadSource(badDir); bad != nil {
+		t.Fatalf("invalid source.json must be ignored, got %+v", bad)
+	}
+	linkDir := t.TempDir()
+	if err := os.Symlink(filepath.Join(dir, SourceFile), filepath.Join(linkDir, SourceFile)); err == nil {
+		if linked := LoadSource(linkDir); linked != nil {
+			t.Fatalf("symlinked source.json must be ignored, got %+v", linked)
 		}
 	}
 }
