@@ -15,7 +15,7 @@ export function installRemoteInput(
   transport,
   container,
   { mode, systemClipboard = () => true, clipboardActive = () => window.cageSharedClipboardActive,
-    syncClipboard = () => window.cageSyncClipboard(), onStatus, onFallback, isActive,
+    syncClipboard = () => window.cageSyncClipboard(), onStatus, onFallback, isActive, canDrop = isActive, onDropActivate,
     insertText, insertComposition, caretRect, surface, inputLabel = "SuperCage 网页输入", tabId: getTargetId = () => "", pasteContent, preparePaste, setCopyContext, copyText },
 ) {
   const listeners = [],
@@ -770,19 +770,22 @@ export function installRemoteInput(
     true,
   );
   on(container, "dragover", (event) => {
-    if (!isActive() || !hasFiles(event.dataTransfer)) return;
+    if (!canDrop() || !hasFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
   });
   on(container, "drop", (event) => {
-    if (!isActive() || !hasFiles(event.dataTransfer)) return;
+    if (!canDrop() || !hasFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
+    onDropActivate?.();
     const canvas = surface?.() || container.querySelector("canvas") || container;
     const rect = canvas.getBoundingClientRect();
+    const width = rect.width || 1;
+    const height = rect.height || 1;
     receive({ files: transferFiles(event.dataTransfer), kind: "drop",
-      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)) });
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / height)) }, null);
   });
   return {
     copy,

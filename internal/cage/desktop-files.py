@@ -3,7 +3,9 @@
 import ctypes as C
 from ctypes.util import find_library
 from http.server import BaseHTTPRequestHandler
+import io
 import json
+import math
 import os
 from pathlib import Path
 try:
@@ -22,6 +24,9 @@ import uuid
 from urllib.parse import parse_qs, unquote, urlsplit
 
 LIMIT = 2 * 1024 ** 3
+IMAGE_LIMIT = 20 * 1024 * 1024
+IMAGE_PIXELS = 40_000_000
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
 PORTAL = 'org.freedesktop.portal.FileChooser'
 ROOT = '/org/freedesktop/portal/desktop'
 SETTINGS_PORTAL = 'org.freedesktop.portal.Settings'
@@ -73,6 +78,13 @@ class Broker:
     def start(self, kind='paste', multiple=True, **metadata):
         if kind not in ('paste', 'drop', 'image', 'chooser', 'save', 'open'):
             raise ValueError('文件传递方式无效')
+        if kind == 'drop' and ('x' in metadata or 'y' in metadata):
+            x, y = metadata.get('x'), metadata.get('y')
+            if not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                       and math.isfinite(v) and 0.0 <= v <= 1.0 for v in (x, y)):
+                raise ValueError('拖入位置无效')
+            metadata['x'] = float(x)
+            metadata['y'] = float(y)
         if kind == 'image':
             metadata['image_context'] = image_context()
             multiple = False
@@ -292,7 +304,11 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('文件请求过大')
                 value = json.loads(data or b'{}')
                 if route.path == '/start':
-                    result = broker.start(value.get('kind', 'paste'))
+                    start_meta = {}
+                    if value.get('kind') == 'drop' and ('x' in value or 'y' in value):
+                        start_meta['x'] = value.get('x')
+                        start_meta['y'] = value.get('y')
+                    result = broker.start(value.get('kind', 'paste'), **start_meta)
                 elif route.path == '/appearance' and getattr(self.server, 'portal', None):
                     result = self.server.portal.set_appearance(value.get('variant', ''))
                 elif route.path == '/finish':
@@ -333,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = route
 
 
-class FileServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+class FileServer(socketserver.ThreadingMixIn, getattr(socketserver, 'UnixStreamServer', socketserver.TCPServer)):
     daemon_threads = True
 
 
@@ -604,6 +620,9 @@ class Portal:
             self.unregister(self.connection, object_id)
 
     def deliver(self, request, paths):
+        if request['kind'] == 'drop':
+            drop_files(paths, request.get('x'), request.get('y'))
+            return
         if request['kind'] not in ('chooser', 'save', 'open'):
             paste_files(paths)
             return
@@ -619,6 +638,311 @@ class Portal:
 
     def run(self):
         bind(self.glib, 'g_main_loop_run', None, C.c_void_p)(self.loop)
+
+
+def image_png_bytes(path):
+    suffix = Path(path).suffix.lower()
+    try:
+        with open(path, 'rb') as source:
+            data = source.read(IMAGE_LIMIT + 1)
+    except OSError:
+        return None
+    if not data or len(data) > IMAGE_LIMIT:
+        return None
+    if data.startswith(b'\x89PNG\r\n\x1a\n'):
+        return data
+    if suffix not in IMAGE_EXTENSIONS:
+        return None
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as image:
+            if image.width <= 0 or image.height <= 0 or image.width * image.height > IMAGE_PIXELS:
+                return None
+            out = io.BytesIO()
+            image.save(out, format='PNG')
+            converted = out.getvalue()
+    except Exception:
+        return None
+    return converted if converted and len(converted) <= IMAGE_LIMIT else None
+
+
+def _next_x_event(d, deadline):
+    if d.pending_events():
+        return d.next_event()
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        ready, _, _ = select.select([d.fileno()], [], [], remaining)
+        if not ready:
+            return None
+        if d.pending_events():
+            return d.next_event()
+
+
+def _send_xdnd_message(d, dest_win, target_win, message_type, data, X, protocol):
+    event = protocol.event.ClientMessage(
+        window=target_win,
+        client_type=message_type,
+        data=(32, list(data)),
+    )
+    dest_win.send_event(event, event_mask=X.NoEventMask)
+    d.flush()
+
+
+def _xdnd_window_info(d, win, atoms, X, Xatom, x_error):
+    proxy_win = win
+    try:
+        proxy_prop = win.get_full_property(atoms['XdndProxy'], Xatom.WINDOW)
+        if proxy_prop is not None and proxy_prop.format == 32 and len(proxy_prop.value) >= 1:
+            proxy_id = int(proxy_prop.value[0])
+            if proxy_id:
+                candidate = d.create_resource_object('window', proxy_id)
+                back_prop = candidate.get_full_property(atoms['XdndProxy'], Xatom.WINDOW)
+                if (back_prop is not None and back_prop.format == 32
+                        and len(back_prop.value) >= 1 and int(back_prop.value[0]) == proxy_id):
+                    proxy_win = candidate
+        aware = proxy_win.get_full_property(atoms['XdndAware'], X.AnyPropertyType)
+    except x_error:
+        return None
+    if aware is None or aware.format != 32 or len(aware.value) < 1:
+        return None
+    version = int(aware.value[0])
+    if version < 3:
+        return None
+    return win, proxy_win, min(5, version)
+
+
+def _find_xdnd_target(d, parent, local_x, local_y, atoms, X, Xatom, x_error, skip_id=None, depth=0):
+    if depth > 24:
+        return None
+    try:
+        children = parent.query_tree().children
+    except x_error:
+        return None
+    for child in reversed(children):
+        if skip_id is not None and getattr(child, 'id', None) == skip_id:
+            continue
+        try:
+            attrs = child.get_attributes()
+            if attrs.map_state != X.IsViewable or attrs.win_class == X.InputOnly:
+                continue
+            geom = child.get_geometry()
+        except x_error:
+            continue
+        border = getattr(geom, 'border_width', 0)
+        outer_w = geom.width + 2 * border
+        outer_h = geom.height + 2 * border
+        if not (geom.x <= local_x < geom.x + outer_w and geom.y <= local_y < geom.y + outer_h):
+            continue
+        info = _xdnd_window_info(d, child, atoms, X, Xatom, x_error)
+        if info is not None:
+            return info
+        found = _find_xdnd_target(
+            d, child, local_x - geom.x - border, local_y - geom.y - border,
+            atoms, X, Xatom, x_error, skip_id=skip_id, depth=depth + 1,
+        )
+        if found is not None:
+            return found
+    return None
+
+
+def _handle_xdnd_selection_request(d, event, atoms, uri_list_data, X, Xatom, protocol, x_error):
+    requestor = event.requestor
+    selection = event.selection
+    target = event.target
+    prop = event.property if event.property != X.NONE else target
+    reply_prop = X.NONE
+    served_uri = False
+    try:
+        if selection == atoms['XdndSelection']:
+            if target == atoms['TARGETS']:
+                requestor.change_property(prop, Xatom.ATOM, 32, [atoms['TARGETS'], atoms['text/uri-list']])
+                reply_prop = prop
+            elif target == atoms['text/uri-list']:
+                requestor.change_property(prop, target, 8, uri_list_data)
+                reply_prop = prop
+                served_uri = True
+        notify = protocol.event.SelectionNotify(
+            time=event.time,
+            requestor=requestor,
+            selection=selection,
+            target=target,
+            property=reply_prop,
+        )
+        requestor.send_event(notify, propagate=False, event_mask=X.NoEventMask)
+        d.flush()
+    except x_error:
+        return False
+    return served_uri
+
+
+def xdnd_drop(paths, x=None, y=None, status_timeout=2.5, finish_timeout=3.0, retry_interval=0.12):
+    if not paths:
+        return False
+    try:
+        from Xlib import X, Xatom, display, error, protocol
+    except ImportError:
+        return False
+    try:
+        d = display.Display()
+    except Exception:
+        return False
+    try:
+        atom_names = (
+            'XdndAware', 'XdndProxy', 'XdndEnter', 'XdndPosition',
+            'XdndStatus', 'XdndLeave', 'XdndDrop', 'XdndFinished',
+            'XdndSelection', 'XdndTypeList', 'XdndActionCopy',
+            'TARGETS', 'text/uri-list', 'CAGE_XDND_TIME',
+        )
+        atoms = {name: d.intern_atom(name) for name in atom_names}
+        root = d.screen().root
+        geom = root.get_geometry()
+        nx = 0.5 if x is None else max(0.0, min(1.0, float(x)))
+        ny = 0.5 if y is None else max(0.0, min(1.0, float(y)))
+        root_x = max(0, min(geom.width - 1, int(round(nx * (geom.width - 1))))) if geom.width > 1 else 0
+        root_y = max(0, min(geom.height - 1, int(round(ny * (geom.height - 1))))) if geom.height > 1 else 0
+        found = _find_xdnd_target(d, root, root_x, root_y, atoms, X, Xatom, error.XError)
+        if found is None:
+            return False
+        target_win, proxy_win, version = found
+        src_win = root.create_window(0, 0, 1, 1, 0, X.CopyFromParent, X.InputOnly)
+        try:
+            src_win.change_attributes(event_mask=X.PropertyChangeMask)
+            src_win.change_property(atoms['CAGE_XDND_TIME'], Xatom.STRING, 8, b'')
+            d.flush()
+            timestamp = X.CurrentTime
+            ts_deadline = time.monotonic() + 1.0
+            while time.monotonic() < ts_deadline:
+                ev = _next_x_event(d, ts_deadline)
+                if ev is None:
+                    break
+                if (ev.type == X.PropertyNotify
+                        and getattr(ev.window, 'id', None) == src_win.id
+                        and ev.atom == atoms['CAGE_XDND_TIME']):
+                    timestamp = ev.time
+                    break
+            src_win.change_property(atoms['XdndTypeList'], Xatom.ATOM, 32, [atoms['text/uri-list']])
+            src_win.set_selection_owner(atoms['XdndSelection'], timestamp)
+            d.sync()
+            owner = d.get_selection_owner(atoms['XdndSelection'])
+            if owner == X.NONE or getattr(owner, 'id', owner) != src_win.id:
+                return False
+            uri_list_data = ('\r\n'.join(Path(p).as_uri() for p in paths) + '\r\n').encode('utf-8')
+            root.warp_pointer(root_x, root_y)
+            d.flush()
+            _send_xdnd_message(d, proxy_win, target_win, atoms['XdndEnter'], [
+                src_win.id,
+                version << 24,
+                atoms['text/uri-list'],
+                0,
+                0,
+            ], X, protocol)
+            def send_position(px, py):
+                _send_xdnd_message(d, proxy_win, target_win, atoms['XdndPosition'], [
+                    src_win.id,
+                    0,
+                    ((px & 0xffff) << 16) | (py & 0xffff),
+                    timestamp,
+                    atoms['XdndActionCopy'],
+                ], X, protocol)
+            send_position(root_x, root_y)
+            accepted = False
+            selection_served = False
+            retries = 0
+            max_retries = 8
+            status_deadline = time.monotonic() + status_timeout
+            next_retry = time.monotonic() + retry_interval
+            while time.monotonic() < status_deadline:
+                wait_until = min(status_deadline, next_retry) if retries < max_retries else status_deadline
+                ev = _next_x_event(d, wait_until)
+                if ev is None:
+                    if retries < max_retries and time.monotonic() >= next_retry:
+                        retries += 1
+                        px = (root_x + 1 if root_x + 1 < geom.width else max(0, root_x - 1)) if retries % 2 else root_x
+                        send_position(px, root_y)
+                        next_retry = time.monotonic() + retry_interval
+                    continue
+                if ev.type == X.SelectionRequest:
+                    if _handle_xdnd_selection_request(d, ev, atoms, uri_list_data, X, Xatom, protocol, error.XError):
+                        selection_served = True
+                elif ev.type == X.ClientMessage and ev.client_type == atoms['XdndStatus']:
+                    fmt, values = ev.data
+                    if fmt == 32 and len(values) >= 2 and (values[1] & 1):
+                        accepted = True
+                        break
+            if not accepted:
+                _send_xdnd_message(d, proxy_win, target_win, atoms['XdndLeave'], [
+                    src_win.id, 0, 0, 0, 0,
+                ], X, protocol)
+                return False
+            _send_xdnd_message(d, proxy_win, target_win, atoms['XdndDrop'], [
+                src_win.id,
+                0,
+                timestamp,
+                0,
+                0,
+            ], X, protocol)
+            finished = False
+            finished_accepted = False
+            finish_deadline = time.monotonic() + finish_timeout
+            while time.monotonic() < finish_deadline:
+                ev = _next_x_event(d, finish_deadline)
+                if ev is None:
+                    break
+                if ev.type == X.SelectionRequest:
+                    if _handle_xdnd_selection_request(d, ev, atoms, uri_list_data, X, Xatom, protocol, error.XError):
+                        selection_served = True
+                elif ev.type == X.ClientMessage and ev.client_type == atoms['XdndFinished']:
+                    finished = True
+                    fmt, values = ev.data
+                    if version >= 5 and fmt == 32 and len(values) >= 2:
+                        finished_accepted = bool(values[1] & 1) or selection_served
+                    else:
+                        finished_accepted = True
+                    break
+            return finished_accepted if finished else selection_served
+        finally:
+            try:
+                src_win.destroy()
+                d.flush()
+            except Exception:
+                pass
+    except Exception:
+        return False
+    finally:
+        try:
+            d.close()
+        except Exception:
+            pass
+
+
+def drop_files(paths, x=None, y=None):
+    process = subprocess.Popen([sys.executable, __file__, '--xdnd'], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    process.stdin.write(json.dumps({'paths': paths, 'x': x, 'y': y}).encode())
+    process.stdin.close()
+    delivered = False
+    try:
+        ready, _, _ = select.select([process.stdout], [], [], 8)
+        if ready and process.stdout.readline() == b'ok\n':
+            delivered = True
+            try:
+                process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                process.terminate()
+                process.wait(timeout=2)
+        else:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=2)
+    finally:
+        process.stdout.close()
+    if not delivered:
+        paste_files(paths)
 
 
 def paste_files(paths, expected_context=None):
@@ -657,14 +981,19 @@ def clipboard(paths, expected_context=None):
         if len(paths) != 1 or image_context() != expected_context:
             raise ValueError('图片接收位置已变化，请重新粘贴')
         with open(paths[0], 'rb') as image:
-            data = image.read(20 * 1024 * 1024 + 1)
-        if len(data) > 20 * 1024 * 1024 or not data.startswith(b'\x89PNG\r\n\x1a\n'):
+            data = image.read(IMAGE_LIMIT + 1)
+        if len(data) > IMAGE_LIMIT or not data.startswith(b'\x89PNG\r\n\x1a\n'):
             raise ValueError('PNG 图片无效')
         names, payloads = [b'image/png'], [data]
     else:
         names = [b'text/uri-list', b'x-special/gnome-copied-files']
         uris = [Path(path).as_uri() for path in paths]
         payloads = [('\r\n'.join(uris) + '\r\n').encode(), ('copy\n' + '\n'.join(uris)).encode()]
+        if len(paths) == 1:
+            png = image_png_bytes(paths[0])
+            if png is not None:
+                names.append(b'image/png')
+                payloads.append(png)
     buffers = [C.create_string_buffer(data) for data in payloads]
     acknowledged = False
     @stop_type
@@ -744,6 +1073,11 @@ def main():
         except BaseException:
             broker.cancel(key)
             raise
+        return
+    if sys.argv[1:] == ['--xdnd']:
+        value = json.load(sys.stdin)
+        ok = xdnd_drop(value['paths'], value.get('x'), value.get('y'))
+        print('ok' if ok else 'rejected', flush=True)
         return
     if sys.argv[1:] == ['--clipboard']:
         value = json.load(sys.stdin)

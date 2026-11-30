@@ -129,7 +129,9 @@ function fixture(native = false, browserComposition = false, options = {}) {
       copyText: options.copyText,
       onStatus: (t) => statuses.push(t),
       onFallback() {},
-      isActive: () => true,
+      isActive: options.isActive || (() => true),
+      canDrop: options.canDrop,
+      onDropActivate: options.onDropActivate,
       setCopyContext: async (context, valid) => { if (valid()) copyContexts.push(context); },
       insertText: async (text) => {
         texts.push(text);
@@ -143,10 +145,10 @@ function fixture(native = false, browserComposition = false, options = {}) {
       caretRect: options.caretRect || (browserComposition ? async () => ({
         available: true, context: "a".repeat(32), rect: [240, 120, 0, 24],
       }) : null),
-      pasteContent: async (content) => {
+      pasteContent: options.pasteContent || (async (content) => {
         const value = await content;
         if (rfb.target) pastes.push(value.png || value.text);
-      },
+      }),
     },
   );
   const key = (type, key, code, extra = {}) => {
@@ -1114,6 +1116,62 @@ test('remote hover shape updates even without an editable focus and rejects arbi
       await f.controller.receiveCopy({ id: "tab-1", text: "windows native copy", context });
       assert.equal(nativeWrites.length, 1);
       assert.equal(nativeWrites[0].text, "windows native copy");
+    } finally {
+      f.controller.dispose();
+    }
+  });
+
+  test("file drop activates an unfocused visible pane and skips preparePaste", async () => {
+    let focused = false;
+    let activated = 0;
+    let prepared = 0;
+    const received = [];
+    const f = fixture(false, false, {
+      surface: {
+        width: 800,
+        height: 400,
+        getBoundingClientRect: () => ({ left: 100, top: 50, width: 800, height: 400 }),
+      },
+      isActive: () => focused,
+      canDrop: () => true,
+      onDropActivate: () => {
+        activated++;
+        focused = true;
+      },
+      preparePaste: () => {
+        prepared++;
+        return { send: async () => {}, dispose() {} };
+      },
+      pasteContent: async (content, preparation) => {
+        received.push({ content: await content, preparation });
+      },
+    });
+    try {
+      const file = { name: "photo.png", type: "image/png", size: 128 };
+      const dataTransfer = { types: ["Files"], files: [file], dropEffect: "" };
+      const dragOver = new Event("dragover", { cancelable: true });
+      dragOver.dataTransfer = dataTransfer;
+      f.container.dispatchEvent(dragOver);
+      assert.equal(dragOver.defaultPrevented, true);
+      assert.equal(dataTransfer.dropEffect, "copy");
+
+      const drop = new Event("drop", { cancelable: true });
+      drop.dataTransfer = dataTransfer;
+      drop.clientX = 300;
+      drop.clientY = 350;
+      f.container.dispatchEvent(drop);
+      assert.equal(drop.defaultPrevented, true);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      assert.equal(activated, 1);
+      assert.equal(prepared, 0);
+      assert.equal(received.length, 1);
+      assert.equal(received[0].preparation, null);
+      assert.equal(received[0].content.kind, "drop");
+      assert.equal(received[0].content.x, 0.25);
+      assert.equal(received[0].content.y, 0.75);
+      assert.equal(received[0].content.files.length, 1);
+      assert.equal(received[0].content.files[0], file);
     } finally {
       f.controller.dispose();
     }

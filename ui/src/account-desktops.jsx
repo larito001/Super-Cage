@@ -17,6 +17,7 @@ import { BrowserUploads } from "./browser-uploads";
 import { ProjectDialog } from "./project-dialog";
 import { DesktopProjectFolder } from "./desktop-project-folder";
 import { sendFiles } from "./file-transfer";
+import { hasFiles } from "./image-transfer";
 import { shareClipboard } from "./shared-clipboard.mjs";
 import { desktopInputChannel } from "./desktop-input-channel.mjs";
 import { installRemoteInput } from "./remote-input";
@@ -674,8 +675,8 @@ export function DesktopPane({
   });
   const clipboardVisibleRef = useRef(clipboardState.pollingVisible);
   clipboardVisibleRef.current = clipboardState.pollingVisible;
-  const current = useRef({ visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback });
-  current.current = { visible: screenVisible && focused, keyboard, systemClipboard, onStatus, onFallback };
+  const current = useRef({ visible: screenVisible && focused, screenVisible, keyboard, systemClipboard, onStatus, onFallback, onFocus });
+  current.current = { visible: screenVisible && focused, screenVisible, keyboard, systemClipboard, onStatus, onFallback, onFocus };
   const [message, setMessage] = useState("");
   const [sizeError, setSizeError] = useState(false);
   const [attempt, retry] = useState(0);
@@ -824,6 +825,12 @@ export function DesktopPane({
               tabId: () => `desktop:${account.id}`,
               mode: () => current.current.keyboard,
               isActive: valid,
+              canDrop: () => live && current.current.screenVisible,
+              onDropActivate: () => {
+                if (!live || !current.current.screenVisible) return;
+                current.current.visible = true;
+                current.current.onFocus?.();
+              },
               onStatus: (text) => current.current.onStatus?.(text),
               onFallback: (...args) => current.current.onFallback?.(...args),
             },
@@ -870,6 +877,7 @@ export function DesktopPane({
       data-focused={focused}
       onPointerDownCapture={onFocus}
       onFocusCapture={onFocus}
+      onDragEnterCapture={(event) => { if (hasFiles(event.dataTransfer)) onFocus?.(); }}
     >
       <header>
         <strong className="account-desktop-title" title={title(account)}>
