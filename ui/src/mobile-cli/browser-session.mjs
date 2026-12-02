@@ -310,7 +310,21 @@ export function connectDisplay(stage, update, id, start, tool, initialURL, optio
         body.desktop_id = options.desktopID;
         if (options.desktopProvider) body.provider = options.desktopProvider;
       }
-      const result = await request("/open", {body});
+      let result;
+      try {
+        result = await request("/open", {body});
+      } catch (error) {
+        // Older desktop builds reject unknown JSON field "space" with HTTP 400.
+        // Fall back to opening the target URL on the default phone browser profile
+        // so Claude.ai / Antigravity / Codex still work before the desktop updates.
+        if (body.space && error?.status === 400 && /(?:["“”'‘’]space["“”'‘’]|unknown field.*space|不支持[^\n]*space)/i.test(error.message || "")) {
+          const fallback = {...body};
+          delete fallback.space;
+          result = await request("/open", {body: fallback});
+        } else {
+          throw error;
+        }
+      }
       if (result?.id !== id) throw new Error(mobileText("主机未确认这次画面连接。"));
       if (tool === "browser" && typeof result.home_notice === "string") homeNotice = result.home_notice;
       actionFrame = result.action_frame === true;
