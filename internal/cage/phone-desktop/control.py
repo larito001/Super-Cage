@@ -39,9 +39,47 @@ def stop():
         command('systemctl', 'reset-failed', UNIT)
 
 
-def launch(request, record):
-    if not Path('/usr/bin/claude-desktop').is_file():
+PROVIDER_BINARIES = {
+    'claude': Path('/usr/bin/claude-desktop'),
+    'antigravity': Path('/usr/bin/antigravity'),
+    'codex': Path('/usr/bin/chatgpt'),
+}
+
+
+def resolve_desktop_target(request, user):
+    desktop_id = request.get('desktop_id', '') or 'default'
+    provider = request.get('provider', '') or 'claude'
+    if provider not in PROVIDER_BINARIES:
+        raise Failure(400)
+    if desktop_id != 'default' and not re.fullmatch(r'[0-9a-f]{24}', desktop_id):
+        raise Failure(400)
+    if desktop_id == 'default' and provider != 'claude':
+        raise Failure(400)
+    if not PROVIDER_BINARIES[provider].is_file():
         raise Failure(501)
+    if desktop_id == 'default':
+        return {
+            'desktop_id': 'default',
+            'provider': 'claude',
+            'service': 'cage-claude-desktop.service',
+            'runtime_dir': Path('/run/cage-desktop'),
+            'display': ':78',
+            'desktop_home': user.pw_dir,
+        }
+    runtime_dir = Path(f'/run/desktop-{desktop_id}')
+    return {
+        'desktop_id': desktop_id,
+        'provider': provider,
+        'service': f'desktop-{desktop_id}.service',
+        'runtime_dir': runtime_dir,
+        'display': '',
+        'desktop_home': f'{user.pw_dir}/.local/share/desktop-profiles/{desktop_id}/home',
+    }
+
+
+def launch(request, record):
+    user = pwd.getpwnam('cage')
+    target = resolve_desktop_target(request, user)
     ident = request['id']
     w, h = request['width'], request['height']
     pixel_ratio = request.get('pixel_ratio', 0)
@@ -52,28 +90,56 @@ def launch(request, record):
         raise Failure(400)
     if type(w) is not int or type(h) is not int or not (240 <= w <= 1440 and 160 <= h <= 1600):
         raise Failure(400)
-    desktop = command('systemctl', 'show', 'cage-claude-desktop.service', '-p', 'ActiveState', '--value').strip()
-    if desktop != b'active' or not Path('/run/cage-desktop/keyring-ready').exists():
-        raise Failure(412)
-    owner = {'id': ident, 'mode': 'shared'}
+    service = target['service']
+    runtime_dir = target['runtime_dir']
+    desktop = command('systemctl', 'show', service, '-p', 'ActiveState', '--value').strip()
+    if target['desktop_id'] == 'default':
+        if desktop != b'active' or not (runtime_dir / 'keyring-ready').exists():
+            raise Failure(412)
+        display_spec = target['display']
+    else:
+        if desktop != b'active' or not (runtime_dir / 'app-pid').exists() or (runtime_dir / 'browser-only').exists():
+            raise Failure(412)
+        display_file = runtime_dir / 'display'
+        if not display_file.is_file():
+            raise Failure(412)
+        display_num = display_file.read_text().strip()
+        if not re.fullmatch(r'\d{1,4}', display_num):
+            raise Failure(503)
+        display_spec = ':' + display_num
+    owner = {
+        'id': ident,
+        'mode': 'shared',
+        'desktop_id': target['desktop_id'],
+        'provider': target['provider'],
+    }
     state = unit_state()
     if record.exists() and json.loads(record.read_bytes()) == owner and state in (b'active', b'activating'):
         return
     stop()
-    user = pwd.getpwnam('cage')
     args = ['systemd-run', '--quiet', '--collect', '--unit=' + UNIT, '--service-type=exec',
             '--working-directory=' + user.pw_dir, '--uid=' + user.pw_name, '--gid=' + str(user.pw_gid)]
     # This unit owns only capture and input. Closing it leaves Desktop running.
     for prop in ['RuntimeDirectory=cage-phone-desktop',
                  'RuntimeDirectoryMode=0700', 'UMask=0077', 'KillMode=control-group', 'TimeoutStopSec=8',
                  'ProtectSystem=strict', 'ProtectHome=read-only',
-                 'ReadWritePaths=/run/cage-desktop',
+                 'ReadWritePaths=' + str(runtime_dir),
                  'ExecStopPost=' + TOOLS + '/session.sh --restore',
-                 'BindsTo=cage-claude-desktop.service', 'After=cage-claude-desktop.service',
+                 'BindsTo=' + service, 'After=' + service,
                  'StandardOutput=null', 'StandardError=null']:
         args.append('--property=' + prop)
-    for name, value in [('HOME', user.pw_dir), ('CAGE_PHONE_ID', ident), ('CAGE_PHONE_WIDTH', w), ('CAGE_PHONE_HEIGHT', h),
-                        ('CAGE_PHONE_PIXEL_RATIO', pixel_ratio), ('CAGE_PHONE_QUALITY', quality)]:
+    for name, value in [
+        ('HOME', user.pw_dir),
+        ('CAGE_PHONE_ID', ident),
+        ('CAGE_PHONE_WIDTH', w),
+        ('CAGE_PHONE_HEIGHT', h),
+        ('CAGE_PHONE_PIXEL_RATIO', pixel_ratio),
+        ('CAGE_PHONE_QUALITY', quality),
+        ('CAGE_DESKTOP_RUNTIME', str(runtime_dir)),
+        ('CAGE_DESKTOP_DISPLAY', display_spec),
+        ('CAGE_DESKTOP_HOME', target['desktop_home']),
+        ('CAGE_DESKTOP_PROVIDER', target['provider']),
+    ]:
         args.append('--setenv=' + name + '=' + str(value))
     command(*args, TOOLS + '/session.sh')
     temporary = record.with_suffix('.new')

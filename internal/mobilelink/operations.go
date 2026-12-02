@@ -50,7 +50,7 @@ func allowed(method string, u *url.URL) bool {
 		switch u.Path {
 		case "/api/mobile/browser/open", "/api/mobile/desktop/open", "/api/mobile/device":
 			return method == http.MethodPost
-		case "/api/mobile/cli/projects":
+		case "/api/mobile/cli/projects", "/api/mobile/desktop/instances", "/api/mobile/browser/spaces":
 			return method == http.MethodGet
 		case "/api/mobile/cli/sessions", "/api/mobile/browser/favorites", "/api/mobile/browser/history":
 			return method == http.MethodGet || method == http.MethodPost

@@ -118,7 +118,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = error is CageUpdateBusy ? "Cage 更新进行中" : "无法打开 Cage 工作台"
+            alert.messageText = error is CageUpdateBusy ? "SuperCage 更新进行中" : "无法打开 SuperCage 工作台"
             alert.informativeText = error.localizedDescription
             alert.runModal()
             return
@@ -606,7 +606,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             switch body["kind"] as? String {
             case "source": path = "commits/supercage"
             case "releases": path = "releases"
-            case "proxy-migration": path = "blob/main/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5"
+            case "proxy-migration": path = "blob/supercage/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5"
             default: replyHandler(nil,"未知的项目页面"); return
             }
             let opened = NSWorkspace.shared.open(URL(string: "https://github.com/larito001/Super-Cage/" + path)!)
@@ -789,7 +789,7 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
             guard let text = body["text"] as? String, let data = text.data(using: .utf8), data.count <= 256 * 1024,
                   let document = try? JSONSerialization.jsonObject(with: data) as? [String: Any], document["format"] as? String == "cage-theme", document["version"] as? Int == 1 else { replyHandler(nil, "主题文件格式无效"); return }
             let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.canCreateDirectories = true
-            let filename = (body["filename"] as? String ?? "Cage.cage-theme.json") as NSString
+            let filename = (body["filename"] as? String ?? "SuperCage.cage-theme.json") as NSString
             panel.nameFieldStringValue = filename.lastPathComponent; panel.prompt = CageLanguage.text("导出主题")
             nativeFilePanelOpen = true
             panel.beginSheetModal(for: window) { response in
@@ -991,10 +991,14 @@ final class CageApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNaviga
         webView.evaluateJavaScript("window.cageWindowVisible = \(visible ? "true" : "false"); window.dispatchEvent(new Event('cage-window-visibility'));", completionHandler: nil)
         publishWindowFocus(forceHidden ? false : nil)
     }
+    private func publishWindowDeactivated() {
+        publishWindowFocus(false)
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('cage-window-deactivated'));", completionHandler: nil)
+    }
     func windowDidBecomeKey(_ notification: Notification) { publishWindowFocus(true) }
-    func windowDidResignKey(_ notification: Notification) { publishWindowFocus(false) }
+    func windowDidResignKey(_ notification: Notification) { publishWindowDeactivated() }
     func applicationDidBecomeActive(_ notification: Notification) { publishWindowFocus() }
-    func applicationDidResignActive(_ notification: Notification) { publishWindowFocus(false) }
+    func applicationDidResignActive(_ notification: Notification) { publishWindowDeactivated() }
     func windowDidChangeOcclusionState(_ notification: Notification) { publishWindowVisibility() }
     func windowDidMiniaturize(_ notification: Notification) { publishWindowVisibility() }
     func windowDidDeminiaturize(_ notification: Notification) { publishWindowVisibility() }

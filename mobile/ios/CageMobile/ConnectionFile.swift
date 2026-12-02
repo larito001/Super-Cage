@@ -5,8 +5,8 @@ enum InputError: LocalizedError {
     case invalid, unavailable
     var errorDescription: String? {
         switch self {
-        case .invalid: return "连接文件或指纹格式无效。"
-        case .unavailable: return "无法读取已保存的凭据，请解锁手机或重新导入连接文件。"
+        case .invalid: return MobileLocale.text("连接文件或指纹格式无效。")
+        case .unavailable: return MobileLocale.text("无法读取已保存的凭据，请解锁手机或重新导入连接文件。")
         }
     }
 }
@@ -82,13 +82,18 @@ enum ConnectionFile {
 }
 
 enum HostKeychain {
-    private static var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "io.github.lee-xeo.super-cage.mobile.saved-host",
-         kSecAttrAccount as String: "v1", kSecAttrSynchronizable as String: false]
+    private static let primaryService = "io.github.larito001.supercage.mobile.saved-host"
+    private static let legacyService = "io.github.lee-xeo.super-cage.mobile.saved-host"
+
+    private static func itemQuery(service: String, account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: account, kSecAttrSynchronizable as String: false]
     }
-    private static var collectionQuery: [String: Any] {
-        var q = query; q[kSecAttrAccount as String] = "v2-hosts"; return q
-    }
+    private static var query: [String: Any] { itemQuery(service: primaryService, account: "v1") }
+    private static var collectionQuery: [String: Any] { itemQuery(service: primaryService, account: "v2-hosts") }
+    private static var legacyQuery: [String: Any] { itemQuery(service: legacyService, account: "v1") }
+    private static var legacyCollectionQuery: [String: Any] { itemQuery(service: legacyService, account: "v2-hosts") }
+
     private static func data(_ item: [String: Any]) throws -> Data? {
         var q = item
         q[kSecReturnData as String] = true
@@ -104,6 +109,10 @@ enum HostKeychain {
         if let data = try data(collectionQuery) {
             records = try JSONDecoder().decode([HostAccess].self, from: data)
         } else if let data = try data(query) {
+            records = [try JSONDecoder().decode(HostAccess.self, from: data)]
+        } else if let data = try data(legacyCollectionQuery) {
+            records = try JSONDecoder().decode([HostAccess].self, from: data)
+        } else if let data = try data(legacyQuery) {
             records = [try JSONDecoder().decode(HostAccess.self, from: data)]
         } else {return []}
         for record in records {
@@ -125,9 +134,11 @@ enum HostKeychain {
             status = SecItemAdd(collectionQuery.merging(values) {_, value in value} as CFDictionary, nil)
         }
         guard status == errSecSuccess else {throw InputError.unavailable}
-        // The v2 collection is durable before removing its migrated v1 copy.
-        let legacy = SecItemDelete(query as CFDictionary)
-        guard legacy == errSecSuccess || legacy == errSecItemNotFound else {throw InputError.unavailable}
+        // The v2 collection is durable before removing any migrated v1 or legacy service copies.
+        for obsolete in [query, legacyCollectionQuery, legacyQuery] {
+            let deleted = SecItemDelete(obsolete as CFDictionary)
+            guard deleted == errSecSuccess || deleted == errSecItemNotFound else {throw InputError.unavailable}
+        }
     }
     static func write(_ record: HostAccess) throws {
         var records = try readAll(); records.removeAll {$0.host == record.host}; records.append(record)

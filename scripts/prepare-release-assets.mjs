@@ -31,6 +31,7 @@ async function releaseNames() {
     macIntel: `SuperCage-${version}-macos-amd64.dmg`,
     windows: `SuperCage-${version}-windows-amd64-setup.exe`,
     linux: `SuperCage-${version}-linux-amd64.deb`,
+    android: `SuperCage-${version}-android-arm64.apk`,
     linuxSource: linuxDependencies.mihomoSource.file,
     macSource: `mihomo-${macCore}-source.tar.gz`,
     windowsSource: `mihomo-${dependencies.mihomo.version}-source.tar.gz`,
@@ -122,15 +123,16 @@ export async function prepareReleaseAssets({ inputs, output }) {
     const macIntel = entries.has(names.macIntel);
     const windows = entries.has(names.windows);
     const linux = entries.has(names.linux);
+    const android = entries.has(names.android);
     if (macIntel) intelInputs++;
-    if (!mac && !macIntel && !windows && !linux) throw new Error(`No supported package name for VERSION ${names.version}: ${directory}`);
+    if (!mac && !macIntel && !windows && !linux && !android) throw new Error(`No supported package name for VERSION ${names.version}: ${directory}`);
     if (linux && !entries.has(names.linuxSource)) throw new Error(`Missing Linux Mihomo source in SHA256SUMS: ${directory}`);
     if (mac && !entries.has(names.macSource)) throw new Error(`Missing macOS Mihomo source in SHA256SUMS: ${directory}`);
     if (windows && (!entries.has(names.windowsSource) || ![...entries.keys()].some(name => isQemuArchive(name, names)))) {
       throw new Error(`Windows release requires its Mihomo and complete QEMU source archives in the same SHA256SUMS: ${directory}`);
     }
     for (const [name, digest] of entries) {
-      const installer = name === names.mac || name === names.macIntel || name === names.windows || name === names.linux;
+      const installer = name === names.mac || name === names.macIntel || name === names.windows || name === names.linux || name === names.android;
       if (!installer && ![names.macSource, names.windowsSource, names.linuxSource, names.qemuSource, names.qemuKeymap, names.qemuChanges].includes(name) && !isQemuArchive(name, names)) {
         throw new Error(`Unsupported asset or version in SHA256SUMS: ${name}`);
       }
@@ -184,7 +186,7 @@ async function main() {
     output: { type: 'string' }, help: { type: 'boolean', short: 'h' },
   } });
   if (values.help) {
-    console.log('Usage: node scripts/prepare-release-assets.mjs --output NEW_DIRECTORY PLATFORM_DIRECTORY [...]\nAccepts macOS (Apple Silicon and Intel), Windows and Linux release outputs with SHA256SUMS. Checks current VERSION, source archives and hashes; macOS/Windows signature verification belongs to their packagers. Linux packages use manual system installation. Never uploads or overwrites an existing output directory.');
+    console.log('Usage: node scripts/prepare-release-assets.mjs --output NEW_DIRECTORY PLATFORM_DIRECTORY [...]\nAccepts macOS (Apple Silicon and Intel), Windows, Linux and Android release outputs with SHA256SUMS. Checks current VERSION, source archives and hashes; macOS/Windows/Android signature verification belongs to their packagers. Linux packages use manual system installation. Never uploads or overwrites an existing output directory.');
     return;
   }
   const result = await prepareReleaseAssets({ inputs: positionals, output: values.output });

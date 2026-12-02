@@ -302,6 +302,10 @@ func hideWindow(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
 }
 
+func isolatePluginProcess(cmd *exec.Cmd) {
+	hideWindow(cmd)
+}
+
 func killTree(cmd *exec.Cmd) {
 	if cmd.Process == nil {
 		return

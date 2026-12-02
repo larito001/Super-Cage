@@ -23,7 +23,7 @@ const bootstrapJS = `(async()=>{try {
  const res=await fetch("/link-session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token})});
  if (!res.ok) throw Error(); location.replace(destination);
 }catch{document.body.textContent=document.documentElement.lang==="ru"
- ? "Срок действия ссылки истёк. Откройте Cage заново."
+ ? "Срок действия ссылки истёк. Откройте SuperCage заново."
  : "连接入口已失效，请使用本机新生成的入口。";}})();`
 
 type Browser struct {

@@ -1,10 +1,10 @@
 # 在手机上使用 SuperCage
 
-手机 SuperCage 是远程客户端。点首页中央的「连接电脑」，用二维码或配对码连接主机，即可查看项目、接续 Claude Code 会话和处理工具审批。配对后还可在手机上操作主机里的浏览器和 Claude Desktop。代理、时区和语言在远程主机的 SuperCage 中设置。右上角的设置提供主题和电脑连接选项。
+手机 SuperCage 是远程客户端。点首页中央的「连接电脑」，用二维码或配对码连接主机，即可查看项目、接续 Claude Code 会话和处理工具审批。配对后还可在手机上操作主机里的远程浏览器、三平台独立网页空间（Claude.ai / Antigravity / Codex）和三平台桌面应用（Claude Desktop / Antigravity / Codex）。代理、时区和语言在远程主机的 SuperCage 中设置。右上角的设置提供主题、版本和电脑连接选项。
 
-Android arm64 APK 可从[官网下载入口](https://claude-cage.com/#download)获取，支持 Android 8.0+。iOS 17+ 设备版由用户通过 Xcode 在本地构建并签名安装。
+Android arm64 APK 可从 [SuperCage GitHub Releases](https://github.com/larito001/Super-Cage/releases) 获取，支持 Android 8.0+。iOS 17+ 设备版由用户通过 Xcode 在本地构建并签名安装。
 
-Android 界面支持简体中文和俄语，默认跟随系统语言。Android 13 及以上也可在系统的应用语言设置中单独为 Cage 选择语言。手机的界面语言只影响本机显示。
+Android 与 iOS 界面均支持简体中文和俄语，默认跟随系统语言。Android 13+ 与 iOS 17+ 也可在系统的应用语言设置中单独为 SuperCage 选择语言。手机的界面语言只影响本机显示。
 
 ## Android 应用更新
 
@@ -22,7 +22,7 @@ bash mobile/build.sh ios
 open mobile/ios/CageMobile.xcodeproj
 ```
 
-命令会生成 `mobile/.build/ios/Cagemobile.xcframework` 和未签名的设备构建。在 Xcode 选择 `CageMobile` scheme 和自己的开发团队，连接 iPhone，按系统提示启用开发者模式，再通过 Run 签名安装。
+命令会生成 `mobile/.build/ios/Cagemobile.xcframework` 和未签名的设备构建（需要模拟器构建时可执行 `bash mobile/build.sh ios-sim`）。在 Xcode 选择 `CageMobile` scheme 和自己的开发团队，连接 iPhone，按系统提示启用开发者模式，再通过 Run 签名安装。如需沿用自定义 Bundle ID，可在构建前设置 `CAGE_APP_ID`。
 
 导出开发 IPA 前，先在 Xcode 的“设置 → 账户”中登录团队的 Apple ID，并确认钥匙串中有可用的 Apple Development 证书。如果这台 iPhone 尚未在团队注册，在 Xcode 中将它选为运行目标，按提示完成注册。然后将下面的 `TEAM_ID` 替换为自己的十位 Apple Team ID。
 
@@ -30,7 +30,7 @@ open mobile/ios/CageMobile.xcodeproj
 bash mobile/build.sh ios-ipa TEAM_ID
 ```
 
-脚本在归档和导出时允许 Xcode 创建或更新开发描述文件。归档与 IPA 保存在 `mobile/.build/ios/device-*/`，导出后会验证设备描述文件与应用签名。
+脚本会读取根目录 `VERSION` 写入版本号，在归档和导出时允许 Xcode 创建或更新开发描述文件。归档与 IPA（`SuperCage-<版本>-ios.ipa`）保存在 `mobile/.build/ios/device-*/`，导出后会验证设备描述文件与应用签名。
 
 ## Android 构建与签名
 
@@ -57,7 +57,7 @@ bash mobile/build.sh android-release
 
 1. 在电脑上打开并解锁 SuperCage，选择本机工作台，在「设置 → 远程连接 → 手机连接」点「生成配对二维码」。电脑显示二维码后，用手机扫描。
 2. 在手机 SuperCage 首页中央点「连接电脑」，在弹出的卡片里选择扫码，允许使用相机，把电脑上的二维码完整放入取景框中。二维码约两分钟有效，过期后可在电脑上刷新。
-3. 扫码成功后手机会保存这台电脑并打开工作台。工作台默认打开左侧栏。点「浏览器」「Claude.ai」或「Claude Desktop」进入对应画面，「Claude Code」分区列出各个项目。点项目名展开或收起会话，点会话进入对话。左上角的 SuperCage Logo 可重新打开侧栏，右上角图标表示当前工具。下次打开手机，从「连接电脑」卡片重新连接已配对的电脑。电脑重启后，打开 SuperCage 即可恢复扫码配对的连接。
+3. 扫码成功后手机会保存这台电脑并打开工作台。工作台默认打开左侧栏。点「浏览器」「Claude.ai」「Antigravity」「Codex」或「桌面应用」分区的任意三平台桌面实例（Claude Desktop / Antigravity / Codex）进入对应画面，「Claude Code」分区列出各个项目。点项目名展开或收起会话，点会话进入对话。左上角的 SuperCage Logo 可重新打开侧栏，右上角图标表示当前工具。下次打开手机，从「连接电脑」卡片重新连接已配对的电脑。电脑重启后，打开 SuperCage 即可恢复扫码配对的连接。
 
 二维码只交给希望授权的手机。要更换扫码配对的手机，先在电脑「设置 → 远程连接」移除旧手机，再为新手机生成二维码。手机可以在指纹配对或主机设置中忘记本机保存的连接。
 
@@ -67,7 +67,7 @@ bash mobile/build.sh android-release
 
 1. 更新电脑和手机的 SuperCage，并在电脑上启动环境，等待网络检查通过。如果界面提示客机版本较旧，在电脑上关闭并重新启动环境，让新的浏览器组件生效。
 2. 通过电脑生成的二维码或配对码连接。已配对手机可以直接重新连接。
-3. 在手机左侧栏点「浏览器」，会打开电脑 SuperCage 浏览器设置中的「新标签页地址」。电脑保存新地址后，下次从手机打开浏览器即生效。「Claude.ai」入口始终直达 Claude.ai。
+3. 在手机左侧栏点「浏览器」，会打开电脑 SuperCage 浏览器设置中的「新标签页地址」。电脑保存新地址后，下次从手机打开浏览器即生效。「Claude.ai」「Antigravity」「Codex」入口分别使用隔离的浏览资料直达对应 AI 网页空间。
 4. 点网页中的输入框后，打开「输入文字」使用手机键盘。先点勾号把文字插入网页，需要提交时再点「发送回车」。如果发生断线，先读取最新画面再决定是否重新输入。
 
 点手机浏览器底部的「收藏夹」，可以按电脑上的文件夹浏览收藏、打开网址，或把当前页存入指定文件夹。两端共用配对主机的收藏。另一端有更改时，重新打开收藏夹，或在手机上点刷新即可看到。
@@ -76,11 +76,11 @@ bash mobile/build.sh android-release
 
 手机浏览器按手机宽度排版网页。拖动时连续发送滚动位移，页面静止时只检查是否有变化。图像和输入经配对通道传输，反馈速度受网络往返延迟影响。支持公网 IPv4 的 HTTP 和 HTTPS。需要另开弹窗登录、上传或下载附件、播放声音的网页场景尚未接入。模拟器扫码示例用于预览侧栏和对话，测试真实窗口请用配对码连接电脑。
 
-## 用手机操作 Claude Desktop
+## 用手机操作三平台桌面应用
 
-在电脑的 SuperCage 环境中安装 Claude Desktop 并通过网络检查。已配对的手机连接电脑后打开左侧栏，点「Claude Desktop」，等待应用画面出现。
+在电脑的 SuperCage 环境中安装对应的桌面应用（Claude Desktop、Antigravity 或 Codex）并通过网络检查。已配对的手机连接电脑后打开左侧栏，在「桌面应用」分区选择默认或账号隔离的桌面实例，等待应用画面出现。
 
-手机直接访问电脑上同一份 Claude Desktop，共用账号、应用数据和当前窗口。电脑已登录时，手机可以直接接续。手机的点击、输入和切换页面会同步显示在电脑上，两端共用鼠标与输入焦点。应用尚未运行时，由电脑的 SuperCage 启动。
+手机直接访问电脑上同一份桌面应用实例，共用账号、应用数据和当前窗口。电脑已登录时，手机可以直接接续。手机的点击、输入和切换页面会同步显示在电脑上，两端共用鼠标与输入焦点。应用尚未运行时，由电脑的 SuperCage 自动启动。
 
 新版手机端会自动读取屏幕像素密度，使远程画面匹配当前显示分辨率。手机进入后，共享窗口按手机宽度重新排版，旋转屏幕或弹出键盘时跟随调整，电脑也会同步显示这个布局。点「放大阅读」可查看局部；弱网或长对话滑动时可切换工具栏中的「流畅 / 高清」画质选项，静止时自动省传未变帧。点击对话输入框后，可点工具栏「添加图片」从手机相册选择单张或多张图片，经现有加密通道添加到当前对话附件预览（用后自动清理临时文件），发送前仍由你确认。退出手机的 Desktop 页面后恢复电脑尺寸，电脑上的应用和任务继续运行。需要重新登录或选择非图片本机文件时，在电脑上完成。
 

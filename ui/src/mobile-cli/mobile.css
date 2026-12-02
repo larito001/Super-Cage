@@ -169,6 +169,10 @@ h2 { font-size: 17px; line-height: 1.45; font-weight: 620; }
 .drawer-heading svg, .session-row > svg { flex: none; }
 .drawer-content { padding: 12px 14px max(18px, env(safe-area-inset-bottom)); }
 .workspace-tools { display: grid; gap: 3px; }
+.desktop-tools { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.desktop-section-heading { margin: 0 0 6px 10px; color: var(--muted); font-weight: 550; font-size: 14px; }
+.tool-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-running-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok, #2e9e5b); flex: none; }
 .tool-link, .nav-new { display: flex; align-items: center; color: var(--ink); background: transparent; cursor: pointer; border: 0; }
 .tool-link { width: 100%; min-height: 46px; gap: 13px; padding: 9px 12px; text-align: left; font-weight: 560; border-radius: 8px; }
 .tool-link[aria-current="page"], .session-row[aria-current="page"] { background: var(--selected); }

@@ -197,6 +197,76 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) startDesktopInstanceForMobile(id, resolvedProvider string) error {
+	if resolvedProvider != "" && resolvedProvider != "claude" {
+		st := s.providerAccounts.forProvider(resolvedProvider)
+		st.mu.Lock()
+		plist, loadErr := s.loadProviderAccounts(resolvedProvider)
+		var owner claudeAccount
+		valid := false
+		if loadErr == nil {
+			if selected := plist.desktopOwner(id); selected != nil {
+				owner = claudeAccount{
+					ID:                      selected.ID,
+					Source:                  resolvedProvider,
+					ProfileID:               selected.guestID(),
+					ProxyNodeID:             selected.ProxyNodeID,
+					DesktopDedicatedNetwork: selected.DesktopDedicatedNetwork,
+				}
+				valid = true
+			} else if plist.PendingDesktop == id {
+				owner = claudeAccount{Source: resolvedProvider}
+				valid = true
+			} else if a := plist.find(id); a != nil && a.DesktopInstanceID == "" {
+				a.DesktopInstanceID = id
+				loadErr = s.saveProviderAccounts(resolvedProvider, plist)
+				owner = claudeAccount{
+					ID:                      a.ID,
+					Source:                  resolvedProvider,
+					ProfileID:               a.guestID(),
+					ProxyNodeID:             a.ProxyNodeID,
+					DesktopDedicatedNetwork: a.DesktopDedicatedNetwork,
+				}
+				valid = true
+			}
+		}
+		st.mu.Unlock()
+		if loadErr != nil {
+			return loadErr
+		}
+		if !valid {
+			return errors.New("Desktop 归属已变化，请刷新列表")
+		}
+		return s.changeAccountDesktop(s.operationContext(), id, owner, "start")
+	}
+	s.claudeAccounts.mu.Lock()
+	current, err := s.loadClaudeAccounts()
+	if err != nil {
+		s.claudeAccounts.mu.Unlock()
+		return err
+	}
+	selected := current.desktopOwner(id)
+	if selected == nil && current.PendingDesktop != id && current.DesktopRedirects[id] == "" {
+		if a := current.find(id); a != nil && a.DesktopInstanceID == "" {
+			a.DesktopInstanceID = id
+			err = s.saveClaudeAccounts(current)
+			selected = a
+		}
+	}
+	var owner claudeAccount
+	if selected != nil {
+		owner = *selected
+	}
+	s.claudeAccounts.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if selected == nil && current.PendingDesktop != id {
+		return errors.New("Desktop 归属已变化，请刷新列表")
+	}
+	return s.changeAccountDesktop(s.operationContext(), id, owner, "start")
+}
+
 func desktopProviderOf(account claudeAccount) string {
 	if account.Source != "" && account.Source != "managed" && account.Source != "default" && cage.ValidProviderID(account.Source) {
 		return account.Source

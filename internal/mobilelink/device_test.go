@@ -10,6 +10,8 @@ func TestDeviceModel(t *testing.T) {
 		{"ios", "iPhone17,1", "iPhone 16 Pro"},
 		{"ios", "iPhone18,1", "iPhone 17 Pro"},
 		{"ios", "iPhone99,1", "iPhone (iPhone99,1)"},
+		{"ios", "iPad16,3", "iPad Pro 11 英寸 (M4)"},
+		{"ios", "iPad14,8", "iPad Air 11 英寸 (M2)"},
 		{"ios", "iPad99,1", "iPad (iPad99,1)"},
 		{"android", " Google Pixel 9 Pro ", "Google Pixel 9 Pro"},
 	} {

@@ -1,15 +1,15 @@
 ---
 title: 手机连接与远程会话
-description: 用 Android 或 iPhone 配对电脑，查看 Claude Code 对话、批准工具执行，或在左侧栏切换远程浏览器、Claude.ai 和 Claude Desktop 窗口。
+description: 用 Android 或 iPhone 配对电脑，查看 Claude Code 对话、批准工具执行，或在左侧栏切换远程浏览器、三平台 AI 网页空间（Claude.ai / Antigravity / Codex）与三平台桌面应用窗口。
 group: 远程使用
 order: 7
-keywords: 移动端 手机 Android iOS iPhone 扫码 二维码 配对码 审批 中继 远程浏览器 Claude Desktop
+keywords: 移动端 手机 Android iOS iPhone 扫码 二维码 配对码 审批 中继 远程浏览器 Claude Desktop Antigravity Codex
 ---
 ## 获取客户端与使用条件
 
 在 Android 或 iPhone 安装 SuperCage 手机客户端，再与电脑配对。Android 需要 8.0 及更新的 arm64 设备和现代 System WebView；iPhone 需要 iOS 17+ 与 Secure Enclave。手机与电脑应使用匹配版本。
 
-Android 用户在[官网下载入口](https://claude-cage.com/#download)选择 Android，下载 APK 后按系统提示允许该下载来源安装应用。后续使用同一签名的新版 APK 覆盖安装，保留手机上的配对记录。
+Android 用户在 [SuperCage GitHub Releases](https://github.com/larito001/Super-Cage/releases) 下载对应版本的 Android arm64 APK，按系统提示允许该来源安装应用。后续使用同一签名的新版 APK 覆盖安装，保留手机上的配对记录。
 
 iOS 用户在自己的 Mac 上构建并为设备签名，步骤见下文。
 
@@ -30,7 +30,7 @@ iOS 用户在自己的 Mac 上构建并为设备签名，步骤见下文。
 
 3. 在 Xcode 选择 `CageMobile` scheme，在 Signing & Capabilities 中选择自己的开发团队，连接 iPhone 并选择该设备，再点击 Run。按设备提示信任开发签名并启用开发者模式。
 
-构建产物位于 `mobile/.build/ios/`，设备证书与签名由自己的 Apple 开发账户管理。安装后按照下文配对电脑。需要导出供本人设备安装的开发 IPA，可查看[移动端构建说明](https://github.com/larito001/Super-Cage/blob/main/mobile/README.md#ios-本地构建)。
+构建产物位于 `mobile/.build/ios/`，设备证书与签名由自己的 Apple 开发账户管理。安装后按照下文配对电脑。需要导出供本人设备安装的开发 IPA，可查看[移动端构建说明](https://github.com/larito001/Super-Cage/blob/supercage/mobile/README.md#ios-本地构建)。
 
 <figure class="guide-shot">
   <a href="../../www/public/docs/screenshots/mobile-pairing.jpg" target="_blank" rel="noopener" aria-label="查看原图：电脑端的手机配对入口与中继选择"><img src="../../www/public/docs/screenshots/mobile-pairing.jpg" alt="电脑端的手机配对入口与中继选择" width="2560" height="1764" loading="lazy" decoding="async" /></a>
@@ -40,7 +40,7 @@ iOS 用户在自己的 Mac 上构建并为设备签名，步骤见下文。
 ## 扫码或使用配对码
 
 1. 电脑进入“设置 → 远程连接 → 手机连接”，点“生成配对二维码”。二维码约两分钟有效，过期后刷新。
-   没有已配对的手机时，电脑只在点下这个按钮时才经本机网络连接所选的中继，为这次配对开一个转发通道。配对之后，只要还留着已配对的手机，电脑会保持与中继的连接，手机才能找到它；移除全部已配对设备后不再连接。使用“Cage 官方中继”时连接的是 `43.142.88.90`（地址写在 [`internal/mobilelink/link.go`](https://github.com/Lee-xeo/Claude-Cage/blob/main/internal/mobilelink/link.go) 里）。官方中继由 Cage 项目组运营，只转发连接，不存储经它传输的内容。中继能看到什么见下文[使用自建中继](#使用自建中继)。
+   没有已配对的手机时，电脑只在点下这个按钮时才经本机网络连接所选的中继，为这次配对开一个转发通道。配对之后，只要还留着已配对的手机，电脑会保持与中继的连接，手机才能找到它；移除全部已配对设备后不再连接。使用“SuperCage 官方中继”时连接的是 `43.142.88.90`（地址写在 [`internal/mobilelink/link.go`](https://github.com/larito001/Super-Cage/blob/supercage/internal/mobilelink/link.go) 里）。官方中继只转发连接，不存储经它传输的内容。中继能看到什么见下文[使用自建中继](#使用自建中继)。
 2. 手机首页点“连接电脑 → 扫码连接”，允许相机并扫描完整二维码。
 3. 相机不方便时，在电脑点“复制配对码”，手机选择配对码入口，粘贴这串一次性代码。
 4. 连接成功后会打开左侧栏。点工具即可在主区操作，点左上角的 SuperCage Logo 可以重新打开侧栏。下次可在“连接电脑”里重新连接已配对设备。
@@ -86,7 +86,7 @@ iOS 用户在自己的 Mac 上构建并为设备签名，步骤见下文。
 
 1. 电脑启动环境并通过网络检查。
 2. 用电脑生成的二维码或配对码连接。已配对手机可以直接重新连接。
-3. 在手机左侧栏点「浏览器」，会打开电脑 SuperCage 浏览器设置中的「新标签页地址」。电脑保存新地址后，下次从手机打开浏览器即生效。「Claude.ai」入口始终直达 Claude.ai。
+3. 在手机左侧栏点「浏览器」，会打开电脑 SuperCage 浏览器设置中的「新标签页地址」。电脑保存新地址后，下次从手机打开浏览器即生效。「Claude.ai」「Antigravity」「Codex」入口分别使用隔离的浏览资料直达对应平台网页空间。
 4. 点击网页输入框，再用“输入文字”调用手机键盘；点勾号插入，需要提交时再点“发送回车”。
 
 点手机浏览器底部的「收藏夹」，可以按电脑上的文件夹浏览收藏、打开网址，或把当前页存入指定文件夹。两端共用配对主机的收藏。另一端有更改时，重新打开收藏夹，或在手机上点刷新即可看到。
@@ -95,9 +95,9 @@ iOS 用户在自己的 Mac 上构建并为设备签名，步骤见下文。
 
 手机浏览器显示单个网页，支持公网 IPv4 的 HTTP/HTTPS。需要网页弹窗登录、附件上传下载或声音播放时，请回到电脑工作台操作。
 
-## 在手机操作 Claude Desktop
+## 在手机操作三平台桌面应用
 
-在电脑 SuperCage 环境内安装并登录 Claude Desktop。用已配对手机连接电脑，在手机左侧栏点“Claude Desktop”，即可接续电脑上的同一窗口。两端共用账号、应用数据、页面和输入焦点，手机的操作同步显示在电脑上。应用尚未运行时由主机启动。
+在电脑 SuperCage 环境内安装并登录对应桌面应用（Claude Desktop、Antigravity 或 Codex）。用已配对手机连接电脑，在手机左侧栏的「桌面应用」分区选择默认或账号隔离的桌面实例，即可接续电脑上的同一窗口。两端共用账号、应用数据、页面和输入焦点，手机的操作同步显示在电脑上。应用尚未运行时由主机自动启动。
 
 新版手机端会自动读取屏幕像素密度，使远程画面匹配当前显示分辨率。共享窗口会按手机宽度重新排版，电脑同步显示该布局。需要看细节时可点“放大阅读”并拖动查看局部。退出手机的 Desktop 页面后恢复电脑尺寸，电脑里的应用和任务继续运行。需要重新登录或使用本机文件选择器时，在电脑上完成。
 
@@ -111,4 +111,4 @@ iOS 用户在自己的 Mac 上构建并为设备签名，步骤见下文。
 
 电脑在“设置 → 远程连接”选择自建中继并保存 HTTPS 地址，手机设置也填写同一地址。需管理令牌时只在电脑填写。保存后再生成新配对码，已有配对不会自动搬到另一台中继，迁移需撤销并重新配对。
 
-中继转发连接，不运行你的项目。它可以看到连接地址、时间和流量大小；电脑与手机在转发通道内核对身份并加密通信。自建中继需使用与手机协议匹配的部署程序，部署材料与命令行连接助手见[中继说明](https://github.com/larito001/Super-Cage/blob/main/deploy/relay/README.md)。
+中继转发连接，不运行你的项目。它可以看到连接地址、时间和流量大小；电脑与手机在转发通道内核对身份并加密通信。自建中继需使用与手机协议匹配的部署程序，部署材料与命令行连接助手见[中继说明](https://github.com/larito001/Super-Cage/blob/supercage/deploy/relay/README.md)。

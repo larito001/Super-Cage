@@ -7,7 +7,7 @@ import { RemoteDisplay } from "./remote-browser";
 import { CodeNavigation, ProjectTree, WorkspaceDrawer, WorkspaceSidebar, workspaceTools } from "./workspace-drawer";
 import { deviceCommand } from "./device-navigation.mjs";
 import cageLogo from "../logo.png";
-import { accessDenied, request, sessionPath } from "./transport.mjs";
+import { accessDenied, desktopRequest, request, sessionPath } from "./transport.mjs";
 import { recoverPendingMessage, retryableSessionError, sessionFailureMessage, sessionRetryDelay, sessionRetryLimit } from "./session-recovery.mjs";
 import { activeTurn as active, activeTurnIdForQueue, canDrainQueue, canSendImmediately, dequeueMessage, enqueueMessage, reconcileDispatchError, reconcileQueueWithSnapshot, removeQueuedMessage, shouldRetryOnQueueAction } from "./message-queue.mjs";
 import { SessionActionDialog, sortSessions } from "./session-row";
@@ -38,8 +38,16 @@ function route() {
   const value = history.state?.cageCLI || (new URLSearchParams(location.search).get("page") === "archived" ? {tool:"archived"} : null);
   const id = value?.displayID || value?.browser;
   const displayID = typeof id === "string" && /^[a-f0-9-]{36}$/.test(id) ? id : "";
-  const tool = ["settings", "archived"].includes(value?.tool) ? value.tool : displayID && ["browser", "claude", "desktop"].includes(value.tool) ? value.tool : displayID ? "browser" : "code";
-  return {tool, displayID, project: typeof value?.project === "string" ? value.project : "", session: typeof value?.session === "string" ? value.session : ""};
+  const tool = ["settings", "archived"].includes(value?.tool) ? value.tool : displayID && ["browser", "claude", "antigravity", "codex", "desktop"].includes(value.tool) ? value.tool : displayID ? "browser" : "code";
+  return {
+    tool,
+    displayID,
+    desktopID: typeof value?.desktopID === "string" ? value.desktopID : "",
+    desktopProvider: typeof value?.desktopProvider === "string" ? value.desktopProvider : "",
+    desktopLabel: typeof value?.desktopLabel === "string" ? value.desktopLabel : "",
+    project: typeof value?.project === "string" ? value.project : "",
+    session: typeof value?.session === "string" ? value.session : "",
+  };
 }
 function saveRoute(next, push) {
   history[push ? "pushState" : "replaceState"]({ ...history.state, cageCLI: next }, "");
@@ -74,6 +82,7 @@ function App() {
   const drafts = useRef(new Map());
   const [expanded, setExpanded] = useState(() => new Map());
   const [catalog, setCatalog] = useState(null);
+  const [desktops, setDesktops] = useState(null);
   const [error, setError] = useState("");
   const [gate, setGate] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -156,10 +165,16 @@ function App() {
     const load = async () => {
       const expectedCatalog = catalogGeneration.current;
       try {
-        const [info, list] = await Promise.all([request("/projects", options), request("/sessions", options)]);
+        const [info, list, desktopInfo] = await Promise.all([
+          request("/projects", options),
+          request("/sessions", options),
+          desktopRequest("/instances", options).catch(() => null),
+        ]);
         if (controller.signal.aborted || expectedAccess !== accessGeneration.current || expectedCatalog !== catalogGeneration.current) return;
         for (const session of list.sessions || []) archivedSessions.current.delete(session.id);
-        setCatalog({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session) }); setGate(""); setError(mobileBackendText(list.notice) || "");
+        setCatalog({ ...info, sessions: (list.sessions || []).map(session => list.notice ? {...session, active:false} : session) });
+        if (Array.isArray(desktopInfo?.instances)) setDesktops(desktopInfo.instances);
+        setGate(""); setError(mobileBackendText(list.notice) || "");
       } catch (error) {
         if (controller.signal.aborted) return;
         if (accessDenied(error)) { restricted(error); return; }
@@ -251,7 +266,27 @@ function App() {
     if (tool !== current.tool || !push) {
       const id = crypto.randomUUID();
       openBrowserRequest.current = {id, url};
-      const next = {...current, tool, displayID:id};
+      const next = {...current, tool, displayID:id, desktopID:"", desktopProvider:"", desktopLabel:""};
+      pageGeneration.current++;
+      saveRoute(next, push); setCurrent(next);
+    }
+    setDrawer(false);
+  };
+  const selectDesktop = (instance, push = true) => {
+    const targetID = instance?.id || "default";
+    const targetProvider = instance?.provider || "claude";
+    const targetLabel = instance?.label || "Claude Desktop";
+    if (current.tool !== "desktop" || (current.desktopID || "default") !== targetID || !push) {
+      const id = crypto.randomUUID();
+      openBrowserRequest.current = {id, url: ""};
+      const next = {
+        ...current,
+        tool: "desktop",
+        displayID: id,
+        desktopID: targetID,
+        desktopProvider: targetProvider,
+        desktopLabel: targetLabel,
+      };
       pageGeneration.current++;
       saveRoute(next, push); setCurrent(next);
     }
@@ -294,8 +329,11 @@ function App() {
   }, [current.project]);
   const sidebarProps = {
     active: current.tool,
+    activeDesktopID: current.desktopID,
+    desktops,
     name: catalog?.host || devices.devices.find(d => d.id === devices.current)?.name,
     onTool: selectTool,
+    onDesktop: selectDesktop,
     onSettings: () => settingsPage("settings"),
     nativePhone,
     onExit: exitWorkspace,
@@ -315,11 +353,11 @@ function App() {
           onClick={() => wideWorkspace ? setSidebarOpen(open => !open) : setDrawer(true)}><img className="brand-mark" src={cageLogo} alt="SuperCage" /></button>
         : <a className="icon-button" href="/" aria-label={mobileText("返回工作台")}><img className="brand-mark" src={cageLogo} alt="SuperCage" /></a>}
       {phoneWorkspace ? (
-        current.tool === "browser" || current.tool === "claude"
+        ["browser", "claude", "antigravity", "codex"].includes(current.tool)
           ? <div className="workspace-address-slot" ref={setAddressSlot} />
           : current.tool === "code" && session
             ? <div className="topbar-chat-slot" ref={setHeaderSlot} />
-            : <div className="topbar-title-slot"><span>{current.tool === "archived" ? mobileText("已归档会话") : current.tool === "settings" ? mobileText("设置") : activeTool?.name || "Claude Code"}</span></div>
+            : <div className="topbar-title-slot"><span>{current.tool === "archived" ? mobileText("已归档会话") : current.tool === "settings" ? mobileText("设置") : current.tool === "desktop" ? (current.desktopLabel || "Claude Desktop") : activeTool?.name || "SuperCage"}</span></div>
       ) : (
         <div className="top-actions"><div className="connection-host"><Monitor size={16} /><span>{catalog?.host || mobileText("连接电脑")}</span></div></div>
       )}
@@ -337,9 +375,12 @@ function App() {
                 : <><h1>{mobileText("设置")}</h1><button className="action secondary" onClick={() => settingsPage("archived")}><Archive size={18} />{mobileText("已归档会话")}</button></>}
             </section>
           : current.displayID
-            ? <RemoteDisplay controls={browserControls} key={current.displayID} id={current.displayID} tool={current.tool} addressSlot={addressSlot}
+            ? <RemoteDisplay controls={browserControls} key={current.displayID} id={current.displayID} tool={current.tool}
+              desktopID={current.desktopID} desktopProvider={current.desktopProvider} desktopLabel={current.desktopLabel} addressSlot={addressSlot}
               start={openBrowserRequest.current?.id === current.displayID} initialURL={openBrowserRequest.current?.url || ""} visible={visible}
-              onBack={leaveDisplay} onReopen={() => selectTool(current.tool, false, openBrowserRequest.current?.url)} />
+              onBack={leaveDisplay} onReopen={() => current.tool === "desktop"
+                ? selectDesktop({ id: current.desktopID || "default", provider: current.desktopProvider || "claude", label: current.desktopLabel || "Claude Desktop" }, false)
+                : selectTool(current.tool, false, openBrowserRequest.current?.url)} />
           : session
             ? <Chat key={session} id={session} drafts={drafts.current} ready={catalog.ready} visible={visible} refresh={refresh}
               headerSlot={phoneWorkspace ? headerSlot : null}
@@ -823,7 +864,7 @@ function Chat({ id, drafts, ready, visible, refresh, headerSlot, onOpenWeb, onDe
     <form className="compose" onSubmit={send}>
       {actionError && <Notice onRetry={uncertain ? () => retry(false) : undefined} label={mobileText("再次连接")}>{tr(actionError)}</Notice>}
       {session?.single_turn && <p className="note">{mobileText("当前凭据或路由只能验证本轮。请返回会话列表，新建会话后继续。")}</p>}
-      {!ready && <p className="note">{mobileText("请在电脑上启动 Cage 环境。")}</p>}
+      {!ready && <p className="note">{mobileText("请在电脑上启动 SuperCage 环境。")}</p>}
       {session?.paused && <PausedSession id={id} request={request} disabled={!ready || busy}
         onContinued={snapshot => accept(snapshot, session.generation)} />}
       <div className="composer-field">

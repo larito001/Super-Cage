@@ -78,3 +78,16 @@ func TestArchivedSessionQuery(t *testing.T) {
 		}
 	}
 }
+
+func TestThreePlatformMobileCatalogRoutes(t *testing.T) {
+	for _, path := range []string{"/api/mobile/desktop/instances", "/api/mobile/browser/spaces"} {
+		u := &url.URL{Path: path}
+		if !allowed("GET", u) || allowed("POST", u) || allowed("DELETE", u) {
+			t.Fatalf("%s must accept GET only", path)
+		}
+		u.RawQuery = "provider=codex"
+		if allowed("GET", u) {
+			t.Fatalf("%s must reject unexpected query", path)
+		}
+	}
+}

@@ -24,6 +24,7 @@ const (
 )
 
 type mobileSummary struct {
+	Provider      string    `json:"provider,omitempty"`
 	AccountID     string    `json:"account_id,omitempty"`
 	AccountLabel  string    `json:"account_label,omitempty"`
 	Generation    string    `json:"generation"`
@@ -183,6 +184,9 @@ func (record *mobileRecord) snapshot() mobileSession {
 		view.Running = record.TerminalRunning
 	}
 	view.DesktopTerminalID = record.TerminalID
+	if view.Provider == "" {
+		view.Provider = "claude"
+	}
 	if record.CustomTitle != "" {
 		view.Title = record.CustomTitle
 	}

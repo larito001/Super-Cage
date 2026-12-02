@@ -299,3 +299,41 @@ func testPairedBrowser(t *testing.T, ctx context.Context, s *Server, phone *mobi
 		t.Fatal("capture survived account lock")
 	}
 }
+
+func TestMobileThreePlatformBrowserSpacesAndDesktopInstances(t *testing.T) {
+	peer := strings.Repeat("a", 64)
+	claudeProfile := phoneBrowserProfile(peer, "claude")
+	agProfile := phoneBrowserProfile(peer, "antigravity")
+	codexProfile := phoneBrowserProfile(peer, "codex")
+	if claudeProfile == peer || agProfile == peer || codexProfile == peer ||
+		claudeProfile == agProfile || agProfile == codexProfile || claudeProfile == codexProfile {
+		t.Fatalf("browser space profiles must be isolated: base=%s claude=%s ag=%s codex=%s", peer, claudeProfile, agProfile, codexProfile)
+	}
+	if len(agProfile) != 64 || len(codexProfile) != 64 {
+		t.Fatalf("expected 64-hex profile ids, got %d / %d", len(agProfile), len(codexProfile))
+	}
+
+	// Validate phoneSurfaceInput rules for 3-platform spaces & desktops.
+	if !(phoneSurfaceInput{Width: 390, Height: 672, Space: "antigravity"}).valid(phoneBrowser, "open") {
+		t.Fatal("antigravity browser space should be valid on browser open")
+	}
+	if !(phoneSurfaceInput{Width: 390, Height: 672, Space: "codex"}).valid(phoneBrowser, "open") {
+		t.Fatal("codex browser space should be valid on browser open")
+	}
+	if (phoneSurfaceInput{Width: 390, Height: 672, Space: "invalid"}).valid(phoneBrowser, "open") {
+		t.Fatal("invalid browser space should be rejected")
+	}
+	if (phoneSurfaceInput{Width: 390, Height: 672, Space: "codex"}).valid(phoneDesktop, "open") {
+		t.Fatal("browser space should be rejected on desktop surface")
+	}
+	agID := strings.Repeat("b", 24)
+	if !(phoneSurfaceInput{Width: 390, Height: 672, DesktopID: agID, Provider: "antigravity"}).valid(phoneDesktop, "open") {
+		t.Fatal("antigravity isolated desktop should be valid")
+	}
+	if (phoneSurfaceInput{Width: 390, Height: 672, DesktopID: "default", Provider: "codex"}).valid(phoneDesktop, "open") {
+		t.Fatal("default desktop must not accept non-claude provider")
+	}
+	if (phoneSurfaceInput{Width: 390, Height: 672, DesktopID: "../bad", Provider: "claude"}).valid(phoneDesktop, "open") {
+		t.Fatal("traversal desktop id must be rejected")
+	}
+}

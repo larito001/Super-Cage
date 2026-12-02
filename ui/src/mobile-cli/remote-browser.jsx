@@ -6,7 +6,7 @@ import { PhoneFavorites } from "./phone-favorites";
 import { PhoneHistory } from "./phone-history";
 import { browserRequest } from "./transport.mjs";
 import { buildAddressSuggestions } from "../browser-omnibox.mjs";
-import { connectDisplay, desktopDragDelta, desktopReleaseDelta, framePoint } from "./browser-session.mjs";
+import { BROWSER_SPACE_TOOLS, connectDisplay, desktopDragDelta, desktopReleaseDelta, framePoint } from "./browser-session.mjs";
 import { uploadDesktopPhotoBatch } from "./desktop-photo-upload.mjs";
 import "./remote-browser.css";
 
@@ -225,9 +225,10 @@ function readDesktopQuality() {
   }
 }
 
-export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initialURL, controls, addressSlot}) {
+export function RemoteDisplay({visible, onBack, onReopen, id, tool, desktopID, desktopProvider, desktopLabel, start, initialURL, controls, addressSlot}) {
   const desktop = tool === "desktop";
-  const name = desktop ? "Claude Desktop" : tool === "claude" ? "Claude.ai" : mobileText("远程浏览器");
+  const spaceTool = !desktop ? BROWSER_SPACE_TOOLS[tool] || null : null;
+  const name = desktop ? (desktopLabel || "Claude Desktop") : (spaceTool?.name || mobileText("远程浏览器"));
   const [reading, setReading] = useState(false);
   const [desktopQuality, setDesktopQuality] = useState(readDesktopQuality);
   const desktopQualityRef = useRef(desktopQuality);
@@ -252,7 +253,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
   const login = desktop && frame?.window === "login";
   const focus = desktop && frame?.password && !login ? "" : frame?.focus || "";
   const typing = !!focus && keyboard === focus;
-  const hostname = tool === "claude" && frame ? remoteHost(frame.url) : "";
+  const hostname = spaceTool && frame ? remoteHost(frame.url) : "";
   useEffect(() => {
     if (reading && stage.current) stage.current.scrollLeft = (stage.current.scrollWidth - stage.current.clientWidth) / 2;
   }, [reading]);
@@ -261,7 +262,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
     const session = connectDisplay(stage.current, next => {
       if (!next.frame) {gesture.current = null; setKeyboard(""); setFavorites(false); setHistoryOpen(false);}
       setState(next);
-    }, id, start, tool, initialURL, desktop ? { quality: desktopQualityRef.current } : undefined);
+    }, id, start, tool, initialURL, desktop ? { quality: desktopQualityRef.current, desktopID, desktopProvider, desktopLabel } : undefined);
     controls.current = session;
     const visibility = () => {
       gesture.current = null; setKeyboard("");
@@ -370,7 +371,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
   return <section className="remote-browser" aria-label={name}>
     {!desktop && addressSlot && frame && (showAddress
       ? createPortal(<AddressBar frame={frame} goToAddress={async url => {const opened = await controls.current.navigate(url); if (opened) { setFavorites(false); setHistoryOpen(false); } return opened;}} onNotice={setAddressNotice} />, addressSlot)
-      : hostname && hostname !== "claude.ai" && createPortal(<span className="remote-domain" title={hostname}><Globe2 size={14} />{hostname}</span>, addressSlot))}
+      : hostname && hostname !== spaceTool?.host && createPortal(<span className="remote-domain" title={hostname}><Globe2 size={14} />{hostname}</span>, addressSlot))}
     {frame && state.homeNotice && <p className="remote-home-note" role="status">{state.homeNotice}</p>}
     {frame && showAddress && addressNotice && <p className="remote-note" role="alert">{addressNotice}</p>}
     <div ref={stage} className={frame && !overlayOpen ? "remote-stage interactive" : "remote-stage"} onPointerDown={down} onPointerMove={move} onPointerUp={up}
@@ -390,7 +391,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
                 else controls.current.refresh();
               }}>{state.reopen ? mobileText("重新打开") : mobileText("重新读取画面")}</button></> :
               <><LoaderCircle className="spin" aria-hidden="true" /><p>{state.waiting
-                ? desktop ? mobileText("正在启动远程 Claude Desktop…") : mobileText("正在启动远程浏览器…")
+                ? desktop ? mobileText("正在启动远程 {0}…", name) : mobileText("正在启动远程浏览器…")
                 : mobileText("正在读取远程画面…")}</p></>}
         </div>}
     </div>
@@ -457,7 +458,7 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
         <Tool label={mobileText("关闭远程浏览器")} icon={X} onClick={onBack} />
         <Tool label={mobileText("上一页")} icon={ArrowLeft} disabled={!frame || state.busy || overlayOpen} onClick={() => send({type:"back"}, frame)} />
         <Tool label={mobileText("下一页")} icon={ArrowRight} disabled={!frame || state.busy || overlayOpen} onClick={() => send({type:"forward"}, frame)} />
-        {tool === "claude" && <Tool label={mobileText("网页地址")} aria-pressed={showAddress} icon={Globe2} disabled={!frame} onClick={() => {setAddressNotice(""); setShowAddress(!showAddress);}} />}
+        {spaceTool && <Tool label={mobileText("网页地址")} aria-pressed={showAddress} icon={Globe2} disabled={!frame} onClick={() => {setAddressNotice(""); setShowAddress(!showAddress);}} />}
         {tool === "browser" && <Tool label={mobileText("收藏夹")} icon={BookOpen} disabled={!frame} aria-expanded={favorites}
           onClick={() => {gesture.current = null; controls.current.cancelScroll(); setHistoryOpen(false); setFavorites(!favorites);}} />}
         {tool === "browser" && <Tool label={mobileText("浏览历史")} icon={History} disabled={!frame} aria-expanded={historyOpen}
@@ -467,6 +468,6 @@ export function RemoteDisplay({visible, onBack, onReopen, id, tool, start, initi
       <Tool label={mobileText("输入文字")} icon={Keyboard} disabled={!focus || state.busy || overlayOpen}
         onClick={() => flushSync(() => setKeyboard(focus))} />
     </nav>}
-    {desktop && frame?.login_supported === false && <p className="remote-home-note" role="status">{mobileText("需要登录时，请在电脑的 Cage 中完成 Claude Desktop 登录，手机会继续使用同一登录状态。")}</p>}
+    {desktop && frame?.login_supported === false && <p className="remote-home-note" role="status">{mobileText("需要登录时，请在电脑的 SuperCage 中完成 {0} 登录，手机会继续使用同一登录状态。", name)}</p>}
   </section>;
 }

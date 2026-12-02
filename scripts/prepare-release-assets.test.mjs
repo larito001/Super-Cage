@@ -154,6 +154,19 @@ test('rejects wrong versions and manifest paths outside the release directory', 
   await assert.rejects(prepareReleaseAssets({ inputs: [f.mac], output: f.output }), /Invalid or duplicate/);
 });
 
+test('includes Android arm64 APK and writes its checksum alongside desktop assets', async t => {
+  const f = await fixture(t);
+  const android = join(f.root, 'android');
+  const apk = `SuperCage-${version}-android-arm64.apk`;
+  await platform(android, { [apk]: 'Android APK fixture' });
+  await platform(f.mac, macAssets());
+  const prepared = await prepareReleaseAssets({ inputs: [f.mac, android], output: f.output });
+  assert.ok(prepared.assets.includes(apk));
+  assert.equal(await readFile(join(f.output, apk), 'utf8'), 'Android APK fixture');
+  const sums = await readFile(join(f.output, 'SHA256SUMS'), 'utf8');
+  assert.equal(checksumFor(sums, { name: apk }), digest('Android APK fixture'));
+});
+
 test('never overwrites an existing output, including an empty one', async t => {
   const f = await fixture(t);
   await platform(f.mac, macAssets());

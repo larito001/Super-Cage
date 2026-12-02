@@ -274,15 +274,16 @@ func (s *pluginSession) Close() error {
 	if s == nil || s.ClientSession == nil {
 		return nil
 	}
-	if runtime.GOOS != "windows" {
-		return s.ClientSession.Close()
-	}
 	stopped := make(chan struct{})
 	timer := time.AfterFunc(3*time.Second, func() {
 		defer close(stopped)
 		if s.command != nil && s.command.Process != nil {
-			// Pin this process identity while the Windows tree terminator uses its PID.
-			_ = s.command.Process.WithHandle(func(uintptr) { killTree(s.command) })
+			if runtime.GOOS == "windows" {
+				// Pin this process identity while the Windows tree terminator uses its PID.
+				_ = s.command.Process.WithHandle(func(uintptr) { killTree(s.command) })
+			} else {
+				killTree(s.command)
+			}
 		}
 	})
 	err := s.ClientSession.Close()
@@ -421,7 +422,7 @@ func (e *External) open(ctx context.Context, projectDir string) (*pluginSession,
 		cmd = exec.Command(program, args...)
 		cmd.Dir = e.Dir
 		cmd.Env = env
-		hideWindow(cmd)
+		isolatePluginProcess(cmd)
 	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "computer", Version: "1"}, nil)
 	connect, cancel := context.WithTimeout(ctx, 20*time.Second)

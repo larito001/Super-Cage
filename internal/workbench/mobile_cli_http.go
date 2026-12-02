@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 )
 
 func (s *Server) mobileCLIRoutes(mux routeRegistrar) {
@@ -293,7 +295,19 @@ func (s *Server) mobileProjects(w http.ResponseWriter, r *http.Request) {
 	shared := sharedCLILauncher(claudeTerminalCommand(s.preferences))
 	s.mu.Unlock()
 	name, _ := os.Hostname()
-	jsonReply(w, map[string]any{"projects": projects, "ready": ready, "host": name, "shared_sessions": shared})
+	providers := make([]map[string]any, 0, len(cage.Providers()))
+	for _, p := range cage.Providers() {
+		providers = append(providers, map[string]any{
+			"id":            p.ID,
+			"name":          p.Name,
+			"web_url":       p.WebURL,
+			"browser_space": p.BrowserSpace,
+			"desktop_name":  p.Desktop.Name,
+			"cli_command":   p.CLI.Binary,
+			"mobile_chat":   p.ID == "claude",
+		})
+	}
+	jsonReply(w, map[string]any{"projects": projects, "ready": ready, "host": name, "shared_sessions": shared, "providers": providers})
 }
 func (s *Server) mobileSessions(w http.ResponseWriter, r *http.Request) {
 	paths, err := s.projectPaths()

@@ -73,12 +73,19 @@ export function framePoint(rect, frame, x, y) {
   return px >= 0 && px < width && py >= 0 && py < height ? {x: px, y: py, scale} : null;
 }
 
+export const BROWSER_SPACE_TOOLS = {
+  claude: { space: "claude", url: "https://claude.ai/", host: "claude.ai", name: "Claude.ai" },
+  antigravity: { space: "antigravity", url: "https://antigravity.google/", host: "antigravity.google", name: "Antigravity" },
+  codex: { space: "codex", url: "https://chatgpt.com/", host: "chatgpt.com", name: "Codex" },
+};
+
 // Only frame reads repeat. One input or resize is followed by a fresh frame
 // before the next input is accepted. A failed write is never replayed.
 export function connectDisplay(stage, update, id, start, tool, initialURL, options = {}) {
   const desktop = tool === "desktop";
+  const spaceTool = !desktop ? BROWSER_SPACE_TOOLS[tool] || null : null;
   const request = desktop ? desktopRequest : browserRequest;
-  const toolName = desktop ? "Claude Desktop" : mobileText("远程浏览器");
+  const toolName = desktop ? (options?.desktopLabel || "Claude Desktop") : (spaceTool?.name || mobileText("远程浏览器"));
   let waitingSince = 0, homeNotice = "";
   const base = "/" + id;
   let alive = true, visible = true, opened = false, opening = true, writing = false;
@@ -125,7 +132,7 @@ export function connectDisplay(stage, update, id, start, tool, initialURL, optio
     paused = true;
     if (!desktop && operation === "frame" && error.status === 503) opened = mayExist = false;
     const reopen = !opened || [401, 404, 410, 423].includes(error.status) || (error.status === 403 && operation !== "action");
-    const message = error.status === 404 && !opened ? mobileText("这台电脑尚不支持{0}，请更新电脑端 Cage。", toolName) :
+    const message = error.status === 404 && !opened ? mobileText("这台电脑尚不支持{0}，请更新电脑端 SuperCage。", toolName) :
       error.message;
     publish({error: message, uncertain: operation === "action" && !error.status, reopen});
   }
@@ -295,7 +302,14 @@ export function connectDisplay(stage, update, id, start, tool, initialURL, optio
     try {
       const body = {id, ...viewportSize(stage)};
       if (tool === "browser" && initialURL) body.url = initialURL;
-      if (tool === "claude") body.url = "https://claude.ai/";
+      if (spaceTool) {
+        body.space = spaceTool.space;
+        body.url = initialURL || spaceTool.url;
+      }
+      if (desktop && options?.desktopID && options.desktopID !== "default") {
+        body.desktop_id = options.desktopID;
+        if (options.desktopProvider) body.provider = options.desktopProvider;
+      }
       const result = await request("/open", {body});
       if (result?.id !== id) throw new Error(mobileText("主机未确认这次画面连接。"));
       if (tool === "browser" && typeof result.home_notice === "string") homeNotice = result.home_notice;

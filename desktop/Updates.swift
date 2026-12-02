@@ -209,7 +209,7 @@ enum CageUpdateVersion {
 
 enum CageUpdateFiles {
     static func cachedArchive(in root: URL) -> URL {
-        root.resolvingSymlinksInPath().appendingPathComponent("download-resume/Cage.dmg")
+        root.resolvingSymlinksInPath().appendingPathComponent("download-resume/SuperCage.dmg")
     }
     static func discardCachedArchive(in root: URL) {
         let archive = cachedArchive(in: root)
@@ -467,7 +467,7 @@ final class CageCLIUpdate {
         do {
             windowLock = try CageUpdateLock(directory: bundle)
             if CageUpdateProcess.hasOtherWindow(bundle) {
-                receive(["phase": "waiting", "message": "此安装的 Cage 工作台已打开。请在工作台更新，或退出后重试 cage update。"])
+                receive(["phase": "waiting", "message": "此安装的 SuperCage 工作台已打开。请在工作台更新，或退出后重试 cage update。"])
                 return
             }
         } catch {
@@ -511,7 +511,7 @@ final class CageCLIUpdate {
                 DispatchQueue.main.async {
                     guard !self.finishing else { return }
                     if authorized && !CageUpdateProcess.hasOtherWindow(self.bundle) { _ = self.updater.handle("complete") }
-                    else { self.receive(["phase": "waiting", "message": authorized ? "Cage 工作台已打开，请在工作台更新或退出后重试。" : "尚未确认安装，原应用已保留。"]) }
+                    else { self.receive(["phase": "waiting", "message": authorized ? "SuperCage 工作台已打开，请在工作台更新或退出后重试。" : "尚未确认安装，原应用已保留。"]) }
                 }
             }
         case "current", "manual", "waiting", "handed_off": finish(code: 0)
@@ -885,7 +885,7 @@ final class CageAppUpdater {
     private func beginInstallation() {
         guard let prepared, installer == nil else { return }
         if CageUpdateProcess.hasOtherWindow(bundleURL) {
-            change(["phase": "waiting", "message": "此安装还有其他 Cage 工作台。请保存工作并退出其他窗口后重试更新。", "retryable": true])
+            change(["phase": "waiting", "message": "此安装还有其他 SuperCage 工作台。请保存工作并退出其他窗口后重试更新。", "retryable": true])
             return
         }
         change(["phase": "installing", "message": "正在准备安装更新", "retryable": false, "officialUpgrade": prepared.unsignedSource])
@@ -951,7 +951,7 @@ final class CageAppUpdater {
             let reply = output.flatMap { CageUpdateFiles.installerReply(from: $0, within: 15) }
             DispatchQueue.main.async {
                 if reply?["status"] as? String == "committed" {
-                    self.change(["phase": "handed_off", "message": "安全安装程序已接手，将启动新版 Cage 核验后完成安装"])
+                    self.change(["phase": "handed_off", "message": "安全安装程序已接手，将启动新版 SuperCage 核验后完成安装"])
                     self.quit()
                 } else {
                     self.failure("安装请求已发送，但未收到安全安装程序接手的确认。请核对安装状态和当前版本。")

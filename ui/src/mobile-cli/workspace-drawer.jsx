@@ -6,16 +6,21 @@ import { SessionRow, sortSessions } from "./session-row";
 import { ProviderIcon } from "../agent-icon";
 
 const ClaudeToolIcon = ({ size = 19 }) => <ProviderIcon provider="claude" size={size} />;
+const AntigravityToolIcon = ({ size = 19 }) => <ProviderIcon provider="antigravity" size={size} />;
+const CodexToolIcon = ({ size = 19 }) => <ProviderIcon provider="codex" size={size} />;
 
 export const workspaceTools = [
   {id:"browser", name:mobileText("浏览器"), icon:Globe2},
   {id:"claude", name:"Claude.ai", icon:ClaudeToolIcon},
-  {id:"desktop", name:"Claude Desktop", icon:ClaudeToolIcon},
+  {id:"antigravity", name:"Antigravity", icon:AntigravityToolIcon},
+  {id:"codex", name:"Codex", icon:CodexToolIcon},
 ];
+
+const FALLBACK_DESKTOPS = [{ id: "default", provider: "claude", label: "Claude Desktop", is_default: true }];
 
 export function CodeNavigation({catalog, project, sessions, current, creating, onProject, onSession, onNew, onAction, formatTime}) {
   if (!catalog) return <p className="nav-note" role="status">{mobileText("正在读取项目…")}</p>;
-  if (!project) return <p className="nav-note">{mobileText("请先在电脑 Cage 打开项目。")}</p>;
+  if (!project) return <p className="nav-note">{mobileText("请先在电脑 SuperCage 打开项目。")}</p>;
   return <section className="code-navigation" aria-label={mobileText("Claude Code 项目和会话")}>
     <div className="project-field">
       <InlineSelect label={mobileText("选择项目")} icon={<FolderOpen size={16} />} value={project.path}
@@ -27,7 +32,7 @@ export function CodeNavigation({catalog, project, sessions, current, creating, o
       {creating ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />}{mobileText("新建会话")}</button></div>
     {sessions.length ? <ul className="session-list">{sessions.map(s => <SessionRow key={s.id} session={s} current={current === s.id}
       disabled={creating} onSelect={() => onSession(s.id)} onAction={onAction} detail={formatTime(s.updated_at)}/>)}</ul>
-      : <p className="nav-note">{catalog.ready ? mobileText("这个项目还没有会话。") : mobileText("请先在电脑上启动 Cage。")}</p>}
+      : <p className="nav-note">{catalog.ready ? mobileText("这个项目还没有会话。") : mobileText("请先在电脑上启动 SuperCage。")}</p>}
   </section>;
 }
 
@@ -37,7 +42,7 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
     <h2>Claude Code</h2>
     {catalog?.shared_sessions === false && <p className="nav-note">{mobileText("当前启动配置使用独立移动会话。共享电脑终端需要使用 claude 启动命令。")}</p>}
     {!catalog ? <p className="nav-note" role="status">{mobileText("正在读取项目…")}</p> :
-      !projects.length ? <p className="nav-note">{mobileText("请在电脑 Cage 打开项目。")}</p> : projects.map((project, index) => {
+      !projects.length ? <p className="nav-note">{mobileText("请在电脑 SuperCage 打开项目。")}</p> : projects.map((project, index) => {
         const path = project.path;
         const open = expanded.get(path) ?? (path === projectPath || index === 0);
         const name = projects.some(other => other !== project && other.name === project.name) ? path : project.name;
@@ -64,7 +69,8 @@ export function ProjectTree({catalog, projectPath, sessionID, expanded, toggle, 
   </section>;
 }
 
-function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativePhone, children}) {
+function WorkspaceSidebarBody({active, activeDesktopID, desktops, name, onTool, onDesktop, onExit, onSettings, nativePhone, children}) {
+  const desktopList = Array.isArray(desktops) && desktops.length > 0 ? desktops : FALLBACK_DESKTOPS;
   return <>
     <header className="drawer-heading"><Monitor size={18} /><h2>{name || mobileText("远程工作台")}</h2></header>
     <div className="drawer-content">
@@ -72,6 +78,18 @@ function WorkspaceSidebarBody({active, name, onTool, onExit, onSettings, nativeP
         <button key={id} type="button" className="tool-link" aria-current={id === active ? "page" : undefined} onClick={() => onTool(id)}>
           <Icon size={19} /><span>{toolName}</span>
         </button>)}</nav>
+      <section className="desktop-tools" aria-label={mobileText("桌面应用")}>
+        <h2 className="desktop-section-heading">{mobileText("桌面应用")}</h2>
+        <nav className="workspace-tools">{desktopList.map(inst => {
+          const isCurrent = active === "desktop" && (activeDesktopID || "default") === (inst.id || "default");
+          return <button key={`${inst.provider || "claude"}:${inst.id}`} type="button" className="tool-link"
+            aria-current={isCurrent ? "page" : undefined} onClick={() => onDesktop ? onDesktop(inst) : onTool("desktop")}>
+            <ProviderIcon provider={inst.provider || "claude"} size={19} />
+            <span className="tool-label">{inst.label || "Claude Desktop"}</span>
+            {inst.running && <i className="tool-running-dot" aria-label={mobileText("运行中")} />}
+          </button>;
+        })}</nav>
+      </section>
       {children}
     </div>
     <footer className="drawer-footer"><button className="drawer-exit" type="button" onClick={onSettings}><Settings size={18}/>{mobileText("设置")}</button>

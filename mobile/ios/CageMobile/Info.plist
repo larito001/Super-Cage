@@ -4,6 +4,11 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>ru</string>
+	</array>
 	<key>CFBundleDisplayName</key>
 	<string>SuperCage</string>
 	<key>CFBundleExecutable</key>
@@ -17,9 +22,11 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1</string>
+	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSAppTransportSecurity</key>
@@ -34,7 +41,9 @@
 		</dict>
 	</dict>
 	<key>NSCameraUsageDescription</key>
-	<string>扫描电脑上的 SuperCage 配对二维码。</string>
+	<string>扫描电脑上的 SuperCage 配对二维码，或在远程桌面应用中拍照上传。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>从手机相册选择图片并发送到远程桌面应用。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>连接您配置的局域网 SuperCage 中继。</string>
 	<key>UIApplicationSceneManifest</key>

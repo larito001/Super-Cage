@@ -37,21 +37,24 @@ type mobileDesktopUploadRequest struct {
 	Data     string `json:"data,omitempty"`
 }
 
-func (s *Server) desktopUploadGuestFiles(ctx context.Context, method, path string, body io.Reader, name string) (map[string]any, error) {
+func (s *Server) desktopUploadGuestFiles(ctx context.Context, desktopID, method, path string, body io.Reader, name string) (map[string]any, error) {
 	if s.mobileDesktopGuestFiles != nil {
 		return s.mobileDesktopGuestFiles(ctx, method, path, body, name)
 	}
-	return s.guestFiles(ctx, "desktop", method, path, body, name)
+	if desktopID == "default" {
+		desktopID = ""
+	}
+	return s.guestFilesForDesktop(ctx, desktopID, "desktop", method, path, body, name)
 }
 
-func (s *Server) cancelDesktopUploadTransfer(transfer string) {
+func (s *Server) cancelDesktopUploadTransfer(desktopID, transfer string) {
 	if !browserFileID.MatchString(transfer) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	body, _ := json.Marshal(map[string]string{"id": transfer})
-	_, _ = s.desktopUploadGuestFiles(ctx, http.MethodPost, "/cancel", bytes.NewReader(body), "")
+	_, _ = s.desktopUploadGuestFiles(ctx, desktopID, http.MethodPost, "/cancel", bytes.NewReader(body), "")
 }
 
 func (u *mobileDesktopUpload) closeAndRemove() {
@@ -72,7 +75,7 @@ func (s *Server) cleanupMobileDesktopUploads(b *phoneSurfaceSession) {
 	for id, up := range b.uploads {
 		delete(b.uploads, id)
 		up.closeAndRemove()
-		s.cancelDesktopUploadTransfer(up.transfer)
+		s.cancelDesktopUploadTransfer(b.desktopID, up.transfer)
 	}
 }
 
@@ -88,12 +91,12 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 	}
 	p.mu.Unlock()
 	if slot == nil {
-		http.Error(w, "请通过电脑 Cage 的二维码或配对码连接这台主机，再添加图片。", http.StatusForbidden)
+		http.Error(w, "请通过电脑 SuperCage 的二维码或配对码连接这台主机，再添加图片。", http.StatusForbidden)
 		return
 	}
 	epoch, _ := r.Context().Value(accountEpochKey{}).(context.Context)
 	if epoch == nil || epoch.Err() != nil {
-		http.Error(w, "请先解锁 Cage", http.StatusLocked)
+		http.Error(w, "请先解锁 SuperCage", http.StatusLocked)
 		return
 	}
 	sessionID := r.PathValue("id")
@@ -113,22 +116,23 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 	state.op.Lock()
 	defer state.op.Unlock()
 	if r.Context().Err() != nil || room.Err() != nil || epoch.Err() != nil {
-		http.Error(w, "Claude Desktop 授权已结束", http.StatusForbidden)
+		http.Error(w, "桌面授权已结束", http.StatusForbidden)
 		return
 	}
 	b := state.session
 	if b == nil || b.ctx.Err() != nil || b.id != sessionID {
-		http.Error(w, "Claude Desktop 会话已结束，请重新打开", http.StatusGone)
+		http.Error(w, "桌面会话已结束，请重新打开", http.StatusGone)
 		return
 	}
 	if !s.phoneSurfaceNetwork(r.Context()) {
 		s.retirePhoneSurfaceState(state, phoneDesktop, b)
-		http.Error(w, "请在电脑启动 Cage，并确保网络检查已放行。", http.StatusConflict)
+		http.Error(w, "请在电脑启动 SuperCage，并确保网络检查已放行。", http.StatusConflict)
 		return
 	}
 	if b.uploads == nil {
 		b.uploads = make(map[string]*mobileDesktopUpload)
 	}
+	desktopID := b.desktopID
 
 	ctx, cancel := context.WithCancel(r.Context())
 	stop := context.AfterFunc(b.ctx, cancel)
@@ -147,7 +151,7 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 		startCtx, startCancel := context.WithTimeout(ctx, 10*time.Second)
 		defer startCancel()
 		body, _ := json.Marshal(map[string]any{"kind": "image"})
-		result, err := s.desktopUploadGuestFiles(startCtx, http.MethodPost, "/start", bytes.NewReader(body), "")
+		result, err := s.desktopUploadGuestFiles(startCtx, desktopID, http.MethodPost, "/start", bytes.NewReader(body), "")
 		transfer, _ := result["id"].(string)
 		if err != nil || !browserFileID.MatchString(transfer) {
 			http.Error(w, "图片接收位置尚未聚焦，请先点击对话输入框后再添加图片", http.StatusConflict)
@@ -155,7 +159,7 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 		}
 		tmp, err := os.CreateTemp("", "cage-mobile-img-*")
 		if err != nil {
-			s.cancelDesktopUploadTransfer(transfer)
+			s.cancelDesktopUploadTransfer(desktopID, transfer)
 			http.Error(w, "无法准备图片临时缓冲，请稍后重试", http.StatusInternalServerError)
 			return
 		}
@@ -192,7 +196,7 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 		if _, err := up.file.Write(raw); err != nil {
 			delete(b.uploads, up.id)
 			up.closeAndRemove()
-			s.cancelDesktopUploadTransfer(up.transfer)
+			s.cancelDesktopUploadTransfer(desktopID, up.transfer)
 			http.Error(w, "写入图片缓冲失败，请重试", http.StatusInternalServerError)
 			return
 		}
@@ -207,7 +211,7 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 		if up != nil {
 			delete(b.uploads, up.id)
 			up.closeAndRemove()
-			s.cancelDesktopUploadTransfer(up.transfer)
+			s.cancelDesktopUploadTransfer(desktopID, up.transfer)
 		}
 		jsonReply(w, map[string]bool{"ok": true})
 
@@ -233,32 +237,32 @@ func (s *Server) serveMobileDesktopUpload(w http.ResponseWriter, r *http.Request
 			}
 		}()
 		if written != expected {
-			s.cancelDesktopUploadTransfer(transfer)
+			s.cancelDesktopUploadTransfer(desktopID, transfer)
 			http.Error(w, "图片未完整收到，请重试", http.StatusBadRequest)
 			return
 		}
 		raw, err := os.ReadFile(tempPath)
 		if err != nil {
-			s.cancelDesktopUploadTransfer(transfer)
+			s.cancelDesktopUploadTransfer(desktopID, transfer)
 			http.Error(w, "读取暂存图片失败，请重试", http.StatusInternalServerError)
 			return
 		}
 		clean, err := validateInputImage(raw)
 		if err != nil {
-			s.cancelDesktopUploadTransfer(transfer)
+			s.cancelDesktopUploadTransfer(desktopID, transfer)
 			requestError(w, err)
 			return
 		}
 		deliverCtx, deliverCancel := context.WithTimeout(ctx, 25*time.Second)
 		defer deliverCancel()
-		if _, err := s.desktopUploadGuestFiles(deliverCtx, http.MethodPost, "/upload?id="+transfer, bytes.NewReader(clean), "image.png"); err != nil {
-			s.cancelDesktopUploadTransfer(transfer)
+		if _, err := s.desktopUploadGuestFiles(deliverCtx, desktopID, http.MethodPost, "/upload?id="+transfer, bytes.NewReader(clean), "image.png"); err != nil {
+			s.cancelDesktopUploadTransfer(desktopID, transfer)
 			http.Error(w, "图片未能传给远程桌面，请重试", http.StatusBadGateway)
 			return
 		}
 		body, _ := json.Marshal(map[string]string{"id": transfer})
-		if _, err := s.desktopUploadGuestFiles(deliverCtx, http.MethodPost, "/finish-image", bytes.NewReader(body), ""); err != nil {
-			s.cancelDesktopUploadTransfer(transfer)
+		if _, err := s.desktopUploadGuestFiles(deliverCtx, desktopID, http.MethodPost, "/finish-image", bytes.NewReader(body), ""); err != nil {
+			s.cancelDesktopUploadTransfer(desktopID, transfer)
 			http.Error(w, "图片未能添加到当前对话，请确认输入框已聚焦后重试", http.StatusConflict)
 			return
 		}

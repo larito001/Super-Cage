@@ -46,7 +46,7 @@ enum UpdatesTests {
             let bundle = try fixtureBundle("NativeParent")
             let native = bundle.appendingPathComponent("Contents/MacOS/SuperCage")
             try FileManager.default.copyItem(at: ownExecutable, to: native)
-            let info = ["CFBundleExecutable":"Cage","CFBundleIdentifier":"io.github.lee-xeo.cli-update-qa","CFBundlePackageType":"APPL"]
+            let info = ["CFBundleExecutable":"SuperCage","CFBundleIdentifier":"io.github.lee-xeo.cli-update-qa","CFBundlePackageType":"APPL"]
             try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: bundle.appendingPathComponent("Contents/Info.plist"))
             _ = try CageUpdateFiles.run(native.path, ["--test-cli-parent", ownExecutable.path, bundle.path])
             for text in ["", "INSTALL", "INSTALL\r\n", "install\n", "YES\n", " INSTALL\n", "INSTALL\n"] {
@@ -127,7 +127,7 @@ enum UpdatesTests {
             try expect(CageProfile.configURL() == pinned, "helper keeps original profile after cwd changes")
             let inherited = try CageUpdateFiles.run("/bin/sh", ["-c", "printf '%s' \"$SUPER_CAGE_CONFIG\""])
             try expect(String(data: inherited, encoding: .utf8) == pinned.path, "actual child process inherits absolute profile")
-            try expect(CageProfile.relaunchEnvironment()["CLAUDE_CAGE_CONFIG"] == pinned.path, "relaunched app inherits the pinned profile")
+            try expect(CageProfile.relaunchEnvironment()["SUPER_CAGE_CONFIG"] == pinned.path, "relaunched app inherits the pinned profile")
         }
         let personalFiles = [
             "account.json", "favorites.json", "projects.json", "appearance.json", "workbench.json",

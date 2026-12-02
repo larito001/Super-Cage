@@ -90,7 +90,8 @@ public final class MainActivity extends Activity {
     private MobileTheme palette;
     private SharedPreferences appearance;
     private static final int SCAN = 42;
-    private static final int PICK_WEB_MEDIA = 43;
+    // AppUpdate reserves request codes 43 (ALLOW_INSTALL) and 44 (INSTALL).
+    private static final int PICK_WEB_MEDIA = 45;
     private ValueCallback<Uri[]> webFileChooser;
 
     private void clearWebFileChooser() {

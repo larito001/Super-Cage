@@ -65,6 +65,16 @@ func shellCommand(command, shell string) (*exec.Cmd, error) {
 // hideWindow does nothing here: programs open no window of their own.
 func hideWindow(*exec.Cmd) {}
 
+// isolatePluginProcess places external host MCP plugins in their own process
+// group on macOS/Linux so single-plugin hot-reload and shutdown can clean up
+// stalled child workers (e.g., uvx/npx) via killTree.
+func isolatePluginProcess(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
+}
+
 func killTree(cmd *exec.Cmd) {
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)

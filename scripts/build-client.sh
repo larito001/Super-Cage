@@ -71,7 +71,7 @@ if [[ "$platform" == macos ]]; then
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSMicrophoneUsageDescription</key><string>Cage only uses your microphone when an application inside the environment requests audio input.</string>
+<key>NSMicrophoneUsageDescription</key><string>SuperCage only uses your microphone when an application inside the environment requests audio input.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>
 PLIST
@@ -99,7 +99,7 @@ else
   cp /etc/os-release "$app/BUILD-PLATFORM.txt"
   pkg-config --modversion gtk+-3.0 webkit2gtk-4.1 json-glib-1.0 >> "$app/BUILD-PLATFORM.txt"
   cat > "$app/README.txt" <<'LINUX_README'
-Cage 轻量远程客户端（Linux 开发构建）
+SuperCage 轻量远程客户端（Linux 开发构建）
 在兼容 BUILD-PLATFORM.txt 所列发行版的图形桌面中，以普通用户运行 cage-desktop。
 系统依赖见 dependencies.txt。项目、应用与网络在云端运行；本机连接配置默认位于 ~/.super-cage/client。
 构建不安装或覆盖现有应用，不包含虚拟机、Mihomo 或 OpenSSH 程序。验收范围以项目测试报告为准。
@@ -110,11 +110,11 @@ fi
 cp LICENSE "$stage/result/LICENSE"
 printf '%s\n' "$version" > "$stage/result/VERSION"
 cat > "$stage/result/README.txt" <<'README'
-Cage 轻量远程客户端（开发构建）
+SuperCage 轻量远程客户端（开发构建）
 
-本机只提供窗口、SSH 连接、输入和文件传递；项目、浏览器、终端与网络在云端 Cage 运行。
+本机只提供窗口、SSH 连接、输入和文件传递；项目、浏览器、终端与网络在云端 SuperCage 运行。
 默认连接配置目录为 ~/.super-cage/client；显式设置 SUPER_CAGE_CONFIG 时沿用指定路径。
-此目录为独立构建产物，不会安装或替换已安装的 Cage。当前构建使用手动更新。
+此目录为独立构建产物，不会安装或替换已安装的 SuperCage。当前构建使用手动更新。
 macOS 运行 SuperCage Client.app。Linux 安装 app/dependencies.txt 中的系统依赖后运行 app/cage-desktop。
 本构建未公证或发布；原生运行验收范围以项目测试报告为准。
 README

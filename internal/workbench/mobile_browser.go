@@ -3,6 +3,8 @@ package workbench
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -60,6 +62,8 @@ func (s *Server) mobileSurfaceRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /api/mobile/browser/favorites", s.serveFavorites)
 	mux.HandleFunc("GET /api/mobile/browser/history", s.servePhoneHistory)
 	mux.HandleFunc("POST /api/mobile/browser/history", s.servePhoneHistory)
+	mux.HandleFunc("GET /api/mobile/browser/spaces", s.serveMobileBrowserSpaces)
+	mux.HandleFunc("GET /api/mobile/desktop/instances", s.serveMobileDesktopInstances)
 	for _, surface := range []phoneSurface{phoneBrowser, phoneDesktop} {
 		route := "/api/mobile/" + string(surface)
 		handle := func(w http.ResponseWriter, r *http.Request) { s.phoneSurfaceRequest(surface, w, r) }
@@ -71,6 +75,21 @@ func (s *Server) mobileSurfaceRoutes(mux routeRegistrar) {
 	mux.HandleFunc("POST /api/mobile/desktop/{id}/upload", s.serveMobileDesktopUpload)
 }
 
+func phoneBrowserProfile(peer, space string) string {
+	if space == "" {
+		return peer
+	}
+	sum := sha256.Sum256([]byte(peer + ":space:" + space))
+	return hex.EncodeToString(sum[:])
+}
+
+func mobileDesktopLabel(provider string) string {
+	if spec, ok := cage.LookupProvider(provider); ok && spec.Desktop.Name != "" {
+		return spec.Desktop.Name
+	}
+	return "Claude Desktop"
+}
+
 // Keep the private guest profile stable across reconnects to the same enrollment.
 func (p *mobilePairing) peerLocked() string {
 	if len(p.slots) == 0 {
@@ -80,15 +99,26 @@ func (p *mobilePairing) peerLocked() string {
 }
 
 type phoneSurfaceSession struct {
-	releaseDisplay func()
-	id, token      string
-	ctx            context.Context
-	cancel         context.CancelFunc
-	stopEpoch      func() bool
-	startJob       string
-	openInput      phoneSurfaceInput
-	readyUntil     time.Time
-	uploads        map[string]*mobileDesktopUpload
+	releaseDisplay  func()
+	id, token       string
+	desktopID       string
+	desktopProvider string
+	desktopLabel    string
+	browserSpace    string
+	ctx             context.Context
+	cancel          context.CancelFunc
+	stopEpoch       func() bool
+	startJob        string
+	openInput       phoneSurfaceInput
+	readyUntil      time.Time
+	uploads         map[string]*mobileDesktopUpload
+}
+
+func (b *phoneSurfaceSession) surfaceLabel(surface phoneSurface) string {
+	if surface == phoneDesktop && b != nil && b.desktopLabel != "" {
+		return b.desktopLabel
+	}
+	return surface.label()
 }
 
 type phoneSurfaceInput struct {
@@ -96,6 +126,9 @@ type phoneSurfaceInput struct {
 	ReturnFrame bool     `json:"return_frame,omitempty"`
 	ID          string   `json:"id,omitempty"`
 	Profile     string   `json:"profile,omitempty"`
+	Space       string   `json:"space,omitempty"`
+	DesktopID   string   `json:"desktop_id,omitempty"`
+	Provider    string   `json:"provider,omitempty"`
 	Width       int      `json:"width,omitempty"`
 	Height      int      `json:"height,omitempty"`
 	PixelRatio  float64  `json:"pixel_ratio,omitempty"`
@@ -113,6 +146,18 @@ type phoneSurfaceInput struct {
 }
 
 func (in phoneSurfaceInput) valid(surface phoneSurface, op string) bool {
+	if in.Space != "" && (surface != phoneBrowser || op != "open" || !cage.ValidBrowserSpaceID(in.Space)) {
+		return false
+	}
+	if in.DesktopID != "" && (surface != phoneDesktop || op != "open" || !validDesktopInstance(in.DesktopID)) {
+		return false
+	}
+	if in.Provider != "" && (surface != phoneDesktop || op != "open" || !cage.ValidProviderID(in.Provider)) {
+		return false
+	}
+	if in.DesktopID == "default" && in.Provider != "" && in.Provider != "claude" {
+		return false
+	}
 	if in.PixelRatio != 0 && (surface != phoneDesktop || in.PixelRatio < 1 || in.PixelRatio > 8 ||
 		(op != "open" && !(op == "action" && in.Type == "resize"))) {
 		return false
@@ -293,25 +338,59 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		http.Error(w, "操作参数或画面尺寸无效", 400)
 		return
 	}
-	defaultHome := op == "open" && surface == phoneBrowser && input.URL == ""
+	defaultHome := op == "open" && surface == phoneBrowser && input.URL == "" && input.Space == ""
 	if op == "open" && surface == phoneBrowser {
-		input.Profile = profile
-		if defaultHome {
+		input.Profile = phoneBrowserProfile(profile, input.Space)
+		if input.Space != "" && input.URL == "" {
+			if spec, ok := cage.LookupProvider(input.Space); ok {
+				input.URL = spec.WebURL
+			}
+		} else if defaultHome {
 			s.mu.Lock()
 			input.URL = browserHomeURL(s.preferences)
 			s.mu.Unlock()
 		}
+	}
+	targetDesktopID := ""
+	targetDesktopProvider := "claude"
+	targetDesktopLabel := surface.label()
+	if op == "open" && surface == phoneDesktop {
+		targetDesktopID = input.DesktopID
+		if targetDesktopID == "" {
+			targetDesktopID = "default"
+		}
+		if targetDesktopID == "default" {
+			targetDesktopProvider = "claude"
+		} else {
+			resolvedProvider, _, exists, resolveErr := s.resolveDesktopInstance(targetDesktopID)
+			if resolveErr != nil {
+				requestError(w, resolveErr)
+				return
+			}
+			if !exists {
+				http.Error(w, "此桌面实例不存在或已删除，请重新刷新列表", http.StatusConflict)
+				return
+			}
+			if input.Provider != "" && input.Provider != resolvedProvider {
+				http.Error(w, "桌面实例与平台类型不匹配", http.StatusBadRequest)
+				return
+			}
+			targetDesktopProvider = resolvedProvider
+		}
+		input.DesktopID = targetDesktopID
+		input.Provider = targetDesktopProvider
+		targetDesktopLabel = mobileDesktopLabel(targetDesktopProvider)
 	}
 	// Serialize frames, geometry and user actions on one phone, without
 	// blocking account locking, link revocation or desktop window operations.
 	state.op.Lock()
 	defer state.op.Unlock()
 	if r.Context().Err() != nil || room.Err() != nil || epoch.Err() != nil {
-		http.Error(w, surface.label()+"授权已结束", 403)
+		http.Error(w, targetDesktopLabel+"授权已结束", 403)
 		return
 	}
 	b := state.session
-	if b != nil && (b.ctx.Err() != nil || op == "open" && b.id != input.ID) {
+	if b != nil && (b.ctx.Err() != nil || (op == "open" && (b.id != input.ID || (surface == phoneDesktop && b.desktopID != targetDesktopID) || (surface == phoneBrowser && b.browserSpace != input.Space)))) {
 		s.retirePhoneSurfaceState(state, surface, b)
 		b = nil
 	}
@@ -330,7 +409,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		return
 	}
 	if op == "open" && b != nil {
-		jsonReply(w, map[string]any{"id": input.ID, "action_frame": surface == phoneBrowser})
+		jsonReply(w, map[string]any{"id": input.ID, "action_frame": surface == phoneBrowser, "desktop_id": b.desktopID, "provider": b.desktopProvider})
 		return
 	}
 	if b == nil {
@@ -338,7 +417,17 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		s.mu.Lock()
 		token := s.credentials.Token
 		s.mu.Unlock()
-		b = &phoneSurfaceSession{id: input.ID, token: token, ctx: sessionCtx, cancel: cancel, stopEpoch: context.AfterFunc(epoch, cancel)}
+		b = &phoneSurfaceSession{
+			id:              input.ID,
+			token:           token,
+			desktopID:       targetDesktopID,
+			desktopProvider: targetDesktopProvider,
+			desktopLabel:    targetDesktopLabel,
+			browserSpace:    input.Space,
+			ctx:             sessionCtx,
+			cancel:          cancel,
+			stopEpoch:       context.AfterFunc(epoch, cancel),
+		}
 		if surface == phoneDesktop {
 			b.readyUntil = time.Now().Add(90 * time.Second)
 		}
@@ -347,13 +436,14 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			release, err := s.acquireDesktopView()
 			if err != nil {
 				s.retirePhoneSurfaceState(state, surface, b)
-				http.Error(w, "无法恢复 Claude Desktop 画面，请重新打开", http.StatusBadGateway)
+				http.Error(w, "无法恢复 "+b.surfaceLabel(surface)+" 画面，请重新打开", http.StatusBadGateway)
 				return
 			}
 			b.releaseDisplay = release
 		}
 		context.AfterFunc(sessionCtx, func() { state.op.Lock(); defer state.op.Unlock(); s.retirePhoneSurfaceState(state, surface, b) })
 	}
+	label := b.surfaceLabel(surface)
 	ctx, cancel := context.WithCancel(r.Context())
 	stop := context.AfterFunc(b.ctx, cancel)
 	defer func() { stop(); cancel() }()
@@ -361,21 +451,21 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		job := s.jobs.snapshot()
 		if b.startJob != "" && job.ID == b.startJob && !job.Running && job.Error != "" {
 			s.retirePhoneSurfaceState(state, surface, b)
-			http.Error(w, "电脑上的 Claude Desktop 未能启动，请在电脑上查看操作详情", 502)
+			http.Error(w, "电脑上的 "+label+" 未能启动，请在电脑上查看操作详情", 502)
 			return
 		}
 		if b.startJob != "" && job.ID == b.startJob && job.Running && time.Now().Before(b.readyUntil) {
-			http.Error(w, "正在打开电脑上的 Claude Desktop", http.StatusTooEarly)
+			http.Error(w, "正在打开电脑上的 "+label, http.StatusTooEarly)
 			return
 		}
 		_, status, err := s.phoneSurfaceGuest(ctx, surface, b.token, "open", b.openInput)
 		if err != nil || status != 200 {
 			if err == nil && desktopPreparing(status) && time.Now().Before(b.readyUntil) {
-				http.Error(w, "正在打开 Claude Desktop", http.StatusTooEarly)
+				http.Error(w, "正在打开 "+label, http.StatusTooEarly)
 				return
 			}
 			s.retirePhoneSurfaceState(state, surface, b)
-			http.Error(w, "无法连接电脑上的 Claude Desktop，请重新打开", 502)
+			http.Error(w, "无法连接电脑上的 "+label+"，请重新打开", 502)
 			return
 		}
 		b.startJob, b.openInput = "", phoneSurfaceInput{}
@@ -390,7 +480,7 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 	}
 	if b.ctx.Err() != nil || epoch.Err() != nil || room.Err() != nil {
 		s.retirePhoneSurfaceState(state, surface, b)
-		http.Error(w, surface.label()+"授权已结束", 410)
+		http.Error(w, label+"授权已结束", 410)
 		return
 	}
 	if r.Context().Err() != nil {
@@ -400,35 +490,50 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 		return
 	}
 	if surface == phoneDesktop && op == "open" && err == nil && status == http.StatusPreconditionFailed {
-		// The phone view attaches to the default Desktop only. Without one a
-		// start job could never succeed, so say so instead of queueing it.
-		if !s.hasDefaultDesktop() {
-			s.retirePhoneSurfaceState(state, surface, b)
-			http.Error(w, "电脑上的默认 Claude Desktop 已删除或已并入其他实例，手机暂时只能打开默认 Desktop", http.StatusConflict)
-			return
+		if b.desktopID == "" || b.desktopID == "default" {
+			if !s.hasDefaultDesktop() {
+				s.retirePhoneSurfaceState(state, surface, b)
+				http.Error(w, "电脑上的默认 Claude Desktop 已删除或已并入其他实例，请从手机桌面列表选择其他实例", http.StatusConflict)
+				return
+			}
+			job := s.jobs.snapshot()
+			var jobErr error
+			if !job.Running || job.Kind != "claude-desktop-start" {
+				job, jobErr = s.submitJob("claude-desktop-start", s.startClaudeDesktop)
+			}
+			if jobErr != nil {
+				s.retirePhoneSurfaceState(state, surface, b)
+				http.Error(w, jobErr.Error(), http.StatusConflict)
+				return
+			}
+			b.startJob, b.openInput = job.ID, input
+		} else {
+			desktopID, provider := b.desktopID, b.desktopProvider
+			job := s.jobs.snapshot()
+			var jobErr error
+			if !job.Running || job.Kind != "desktop-instance-start" {
+				job, jobErr = s.submitJob("desktop-instance-start", func() error {
+					return s.startDesktopInstanceForMobile(desktopID, provider)
+				})
+			}
+			if jobErr != nil {
+				s.retirePhoneSurfaceState(state, surface, b)
+				http.Error(w, jobErr.Error(), http.StatusConflict)
+				return
+			}
+			b.startJob, b.openInput = job.ID, input
 		}
-		job := s.jobs.snapshot()
-		var err error
-		if !job.Running || job.Kind != "claude-desktop-start" {
-			job, err = s.submitJob("claude-desktop-start", s.startClaudeDesktop)
-		}
-		if err != nil {
-			s.retirePhoneSurfaceState(state, surface, b)
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		b.startJob, b.openInput = job.ID, input
-		jsonReply(w, map[string]string{"id": input.ID})
+		jsonReply(w, map[string]string{"id": input.ID, "desktop_id": b.desktopID, "provider": b.desktopProvider})
 		return
 	}
 	if surface == phoneDesktop && err == nil && time.Now().Before(b.readyUntil) && desktopPreparing(status) {
 		if op == "open" {
 			b.openInput = input
-			jsonReply(w, map[string]string{"id": input.ID})
+			jsonReply(w, map[string]string{"id": input.ID, "desktop_id": b.desktopID, "provider": b.desktopProvider})
 			return
 		}
 		if op == "frame" {
-			http.Error(w, "正在等待 Claude Desktop 窗口", http.StatusTooEarly)
+			http.Error(w, "正在等待 "+label+" 窗口", http.StatusTooEarly)
 			return
 		}
 	}
@@ -456,32 +561,32 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 			needsUpdate := s.guestUpdateRequired
 			s.mu.Unlock()
 			if op == "open" && needsUpdate {
-				http.Error(w, "请在电脑上更新 SuperCage 环境后再打开"+surface.label(), 409)
+				http.Error(w, "请在电脑上更新 SuperCage 环境后再打开"+label, 409)
 			} else {
-				http.Error(w, surface.label()+"操作无效，请检查输入后再试", 400)
+				http.Error(w, label+"操作无效，请检查输入后再试", 400)
 			}
 		case 409:
 			if surface == phoneDesktop && op == "frame" {
-				http.Error(w, "正在等待 Claude Desktop 窗口", http.StatusTooEarly)
+				http.Error(w, "正在等待 "+label+" 窗口", http.StatusTooEarly)
 				return
 			}
 			http.Error(w, "画面或焦点已变化，请查看最新画面后再操作", 409)
 		case 410:
-			http.Error(w, surface.label()+"会话已结束，请重新打开", 410)
+			http.Error(w, label+"会话已结束，请重新打开", 410)
 		case 404:
-			http.Error(w, "当前客机未提供"+surface.label()+"，请在电脑上更新环境", 409)
+			http.Error(w, "当前客机未提供"+label+"，请在电脑上更新环境", 409)
 		case 403:
 			http.Error(w, "客机拒绝此次访问", 403)
 		case 426:
-			http.Error(w, "请在电脑的 SuperCage 中更新客机组件，再从手机打开 Claude Desktop。", http.StatusUpgradeRequired)
+			http.Error(w, "请在电脑的 SuperCage 中更新客机组件，再从手机打开 "+label+"。", http.StatusUpgradeRequired)
 		case 501:
 			if surface == phoneDesktop {
-				http.Error(w, "请先在电脑的 SuperCage 中安装 Claude Desktop，再从手机打开", 501)
+				http.Error(w, "请先在电脑的 SuperCage 中安装 "+label+"，再从手机打开", 501)
 			} else {
 				http.Error(w, "请在电脑上更新 SuperCage 环境", 501)
 			}
 		default:
-			http.Error(w, surface.label()+"暂时不可用，请检查电脑上的环境", 502)
+			http.Error(w, label+"暂时不可用，请检查电脑上的环境", 502)
 		}
 		return
 	}
@@ -546,6 +651,146 @@ func (s *Server) phoneSurfaceRequest(surface phoneSurface, w http.ResponseWriter
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(out)
+}
+
+func (s *Server) serveMobileBrowserSpaces(w http.ResponseWriter, r *http.Request) {
+	s.phones.mu.Lock()
+	slot := s.phones.matchPhoneLocked(r)
+	s.phones.mu.Unlock()
+	if slot == nil {
+		http.Error(w, "请通过电脑 SuperCage 的二维码或配对码连接这台主机，再查看浏览器空间。", http.StatusForbidden)
+		return
+	}
+	epoch, _ := r.Context().Value(accountEpochKey{}).(context.Context)
+	if epoch == nil || epoch.Err() != nil {
+		http.Error(w, "请先解锁 SuperCage", http.StatusLocked)
+		return
+	}
+	s.browserSpacesMu.Lock()
+	store, _, err := s.loadBrowserSpacesLocked()
+	s.browserSpacesMu.Unlock()
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	spaces := make([]browserSpaceView, 0, len(cage.Providers()))
+	for _, p := range cage.Providers() {
+		cfg := store.Spaces[p.BrowserSpace]
+		spaces = append(spaces, browserSpaceView{
+			ID:          p.BrowserSpace,
+			Name:        p.Name,
+			WebURL:      p.WebURL,
+			ProxyNodeID: cfg.ProxyNodeID,
+		})
+	}
+	jsonReply(w, map[string]any{"spaces": spaces})
+}
+
+type mobileDesktopInstanceView struct {
+	ID        string `json:"id"`
+	Provider  string `json:"provider"`
+	Label     string `json:"label"`
+	AccountID string `json:"account_id,omitempty"`
+	Running   bool   `json:"running"`
+	IsDefault bool   `json:"is_default,omitempty"`
+}
+
+func (s *Server) serveMobileDesktopInstances(w http.ResponseWriter, r *http.Request) {
+	s.phones.mu.Lock()
+	slot := s.phones.matchPhoneLocked(r)
+	s.phones.mu.Unlock()
+	if slot == nil {
+		http.Error(w, "请通过电脑 SuperCage 的二维码或配对码连接这台主机，再查看桌面实例。", http.StatusForbidden)
+		return
+	}
+	epoch, _ := r.Context().Value(accountEpochKey{}).(context.Context)
+	if epoch == nil || epoch.Err() != nil {
+		http.Error(w, "请先解锁 SuperCage", http.StatusLocked)
+		return
+	}
+	supported := s.accountDesktopsSupported()
+	observed := map[string]desktopObservation{}
+	if supported && s.vmRunning() {
+		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		if obs, err := s.inspectDesktops(ctx); err == nil {
+			observed = obs
+		}
+	}
+	s.claudeAccounts.mu.Lock()
+	list, err := s.loadClaudeAccounts()
+	s.claudeAccounts.mu.Unlock()
+	if err != nil {
+		requestError(w, err)
+		return
+	}
+	instances := make([]mobileDesktopInstanceView, 0, len(list.Accounts)+3)
+	addClaude := func(id string) {
+		e := list.desktopEntry(id)
+		label := e.Label
+		if label == "" {
+			label = "Claude Desktop"
+		} else if id != "default" && !strings.Contains(strings.ToLower(label), "claude") {
+			label = "Claude Desktop · " + label
+		}
+		instances = append(instances, mobileDesktopInstanceView{
+			ID:        e.ID,
+			Provider:  "claude",
+			Label:     label,
+			AccountID: e.AccountID,
+			Running:   observed[id].Running && !observed[id].BrowserOnly,
+			IsDefault: id == "default",
+		})
+	}
+	if list.hasDefaultDesktop() {
+		addClaude("default")
+	}
+	for _, a := range list.Accounts {
+		if a.DesktopInstanceID != "" && a.DesktopInstanceID != "default" {
+			addClaude(a.DesktopInstanceID)
+		}
+	}
+	if list.PendingDesktop != "" {
+		addClaude(list.PendingDesktop)
+	}
+	for _, p := range cage.Providers() {
+		if p.ID == "claude" {
+			continue
+		}
+		st := s.providerAccounts.forProvider(p.ID)
+		st.mu.Lock()
+		plist, perr := s.loadProviderAccounts(p.ID)
+		st.mu.Unlock()
+		if perr != nil {
+			continue
+		}
+		addProvider := func(id string) {
+			e := plist.desktopEntry(id)
+			label := p.Desktop.Name
+			if e.Label != "" && e.Label != p.Desktop.Name {
+				label = p.Desktop.Name + " · " + e.Label
+			}
+			instances = append(instances, mobileDesktopInstanceView{
+				ID:        e.ID,
+				Provider:  p.ID,
+				Label:     label,
+				AccountID: e.AccountID,
+				Running:   observed[id].Running && !observed[id].BrowserOnly,
+			})
+		}
+		for _, a := range plist.Accounts {
+			if a.DesktopInstanceID != "" {
+				addProvider(a.DesktopInstanceID)
+			}
+		}
+		if plist.PendingDesktop != "" {
+			addProvider(plist.PendingDesktop)
+		}
+	}
+	jsonReply(w, map[string]any{
+		"supported": supported,
+		"instances": instances,
+	})
 }
 
 func desktopPreparing(status int) bool {

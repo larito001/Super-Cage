@@ -51,26 +51,27 @@ ditto "$bundle" "$stage/SuperCage.app"
 ln -s /Applications "$stage/Applications"
 if [[ $arch == amd64 ]]; then chip_zh='Intel 处理器的 Mac（需支持 VT-x 硬件虚拟化）'; else chip_zh='Apple Silicon Mac'; fi
 cat > "$stage/安装说明 - Read Me.txt" <<EOF
-Cage — 本机隔离编码工作区
+SuperCage — 本机隔离多平台 AI 编码工作区
 
 1. 将 SuperCage.app 拖入 Applications（应用程序）。
-2. 从应用程序打开 Cage，设置本地账户，并按首次引导选择客机系统、存储位置和代理。
+2. 从应用程序打开 SuperCage，设置本地账户，并按首次引导选择客机系统、存储位置和代理。
 3. 添加自己的 Clash/Mihomo YAML 订阅或配置并选择节点，创建和启动环境。首次需下载系统镜像和工具，请保持网络连接。
-4. 打开项目或新建终端，输入 claude，并在 Cage 浏览器内登录自己的 Claude 账户。
+4. 打开项目后可新建 Claude Code、Antigravity 或 Codex 终端与桌面实例，并在各自隔离的浏览器空间登录账号。
 
 需要 ${chip_zh}、macOS 14 或更新版本。无需安装 Go、Node.js 或 Clash。
-代理服务与 Claude 账户需自行准备。具体版本与发布状态以发行说明为准。
+代理服务与各平台 AI 账户需自行准备。具体版本与发布状态以发行说明为准。
 共享项目中的文件修改会直接写回 Mac；请备份重要项目。
-升级前请退出 Cage 并停止环境，再替换应用程序；配置与项目文件会保留。
+升级前请退出 SuperCage 并停止环境，再替换应用程序；配置与项目文件会保留。
 
 Drag SuperCage.app into Applications, then open it from Applications.
 Complete the local account and environment setup, add your own Clash/Mihomo
 YAML subscription or configuration, select a node, and start the environment.
-Initial setup downloads the selected guest system and developer tools.
-Requires $chip and macOS 14+. Your own proxy and Claude account are required.
+Initial setup downloads the selected guest system and developer tools for
+Claude Code, Antigravity, and Codex.
+Requires $chip and macOS 14+. Your own proxy and AI platform accounts are required.
 
 入门 / Getting started:
-https://github.com/larito001/Super-Cage/blob/main/docs/getting-started.md
+https://github.com/larito001/Super-Cage/blob/supercage/docs/getting-started.md
 问题反馈 / Issues:
 https://github.com/larito001/Super-Cage/issues
 EOF

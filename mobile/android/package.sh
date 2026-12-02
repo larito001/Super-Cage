@@ -12,7 +12,7 @@ if [[ -n "${JAVA_HOME:-}" ]]; then export PATH="$JAVA_HOME/bin:$PATH"; fi
 manifest_args=(--manifest "$android/AndroidManifest.xml")
 signing_args=()
 case "${1:-}" in
-  '') out="$build/cage-mobile-debug.apk" ;;
+  '') out="$build/supercage-mobile-debug.apk" ;;
   --release)
     : "${CAGE_ANDROID_KEYSTORE:?Set the persistent Android signing keystore path}"
     : "${CAGE_ANDROID_KEY_ALIAS:?Set the signing key alias}"
@@ -38,8 +38,10 @@ cp "$mobile_dir/assets/pair-devices.png" "$work/brand/drawable-nodpi/pair_device
 cp "$mobile_dir/../ui/src/logo.png" "$work/brand/drawable-nodpi/cage_icon.png"
 unzip -q "$aar" -d "$work/aar"
 cp "$work/aar/jni/arm64-v8a/libgojni.so" "$work/apk/lib/arm64-v8a/"
-mkdir -p "$work/apk/assets/licenses"
-cp "$android/licenses/ZXing-LICENSE.txt" "$work/apk/assets/licenses/"
+mkdir -p "$mobile_dir/.build/resources/licenses"
+if [[ ! -f "$mobile_dir/.build/resources/licenses/ZXing-LICENSE.txt" ]]; then
+  cp "$android/licenses/ZXing-LICENSE.txt" "$mobile_dir/.build/resources/licenses/ZXing-LICENSE.txt"
+fi
 "$tools/aapt2" compile --dir "$android/res" -o "$work/res.zip"
 "$tools/aapt2" compile --dir "$work/brand" -o "$work/brand.zip"
 "$tools/aapt2" link -o "$work/base.apk" -I "$platform" -A "$mobile_dir/.build/resources" \
@@ -56,7 +58,7 @@ javac --release 8 -encoding UTF-8 -classpath "$platform:$work/aar/classes.jar:$z
 jar cf "$work/app.jar" -C "$work/classes" .
 "$tools/d8" --min-api 26 --lib "$platform" --output "$work/dex" "$work/app.jar" "$work/aar/classes.jar" "$zxing" "$build/webkit-1.14.0.jar" "$build/core-1.1.0.jar"
 cp "$work/dex/"*.dex "$work/apk/"
-(cd "$work/apk" && zip -q -0 "$work/base.apk" ./*.dex lib/arm64-v8a/libgojni.so assets/licenses/ZXing-LICENSE.txt)
+(cd "$work/apk" && zip -q -0 "$work/base.apk" ./*.dex lib/arm64-v8a/libgojni.so)
 "$tools/zipalign" -f -P 16 4 "$work/base.apk" "$work/aligned.apk"
 if [[ "${1:-}" != --release ]]; then
   key="$build/development.p12"

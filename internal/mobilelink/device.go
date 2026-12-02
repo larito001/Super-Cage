@@ -21,10 +21,32 @@ var iphoneModels = map[string]string{
 	"iPhone18,1": "iPhone 17 Pro", "iPhone18,2": "iPhone 17 Pro Max", "iPhone18,3": "iPhone 17", "iPhone18,4": "iPhone Air", "iPhone18,5": "iPhone 17e",
 }
 
+var ipadModels = map[string]string{
+	"iPad13,1": "iPad Air (第 4 代)", "iPad13,2": "iPad Air (第 4 代)",
+	"iPad13,4": "iPad Pro 11 英寸 (第 3 代)", "iPad13,5": "iPad Pro 11 英寸 (第 3 代)", "iPad13,6": "iPad Pro 11 英寸 (第 3 代)", "iPad13,7": "iPad Pro 11 英寸 (第 3 代)",
+	"iPad13,8": "iPad Pro 12.9 英寸 (第 5 代)", "iPad13,9": "iPad Pro 12.9 英寸 (第 5 代)", "iPad13,10": "iPad Pro 12.9 英寸 (第 5 代)", "iPad13,11": "iPad Pro 12.9 英寸 (第 5 代)",
+	"iPad13,16": "iPad Air (第 5 代)", "iPad13,17": "iPad Air (第 5 代)",
+	"iPad13,18": "iPad (第 10 代)", "iPad13,19": "iPad (第 10 代)",
+	"iPad14,1": "iPad mini (第 6 代)", "iPad14,2": "iPad mini (第 6 代)",
+	"iPad14,3": "iPad Pro 11 英寸 (第 4 代)", "iPad14,4": "iPad Pro 11 英寸 (第 4 代)",
+	"iPad14,5": "iPad Pro 12.9 英寸 (第 6 代)", "iPad14,6": "iPad Pro 12.9 英寸 (第 6 代)",
+	"iPad14,8": "iPad Air 11 英寸 (M2)", "iPad14,9": "iPad Air 11 英寸 (M2)",
+	"iPad14,10": "iPad Air 13 英寸 (M2)", "iPad14,11": "iPad Air 13 英寸 (M2)",
+	"iPad15,3": "iPad Air 11 英寸 (M3)", "iPad15,4": "iPad Air 11 英寸 (M3)",
+	"iPad15,5": "iPad Air 13 英寸 (M3)", "iPad15,6": "iPad Air 13 英寸 (M3)",
+	"iPad15,7": "iPad (A16)", "iPad15,8": "iPad (A16)",
+	"iPad16,1": "iPad mini (A17 Pro)", "iPad16,2": "iPad mini (A17 Pro)",
+	"iPad16,3": "iPad Pro 11 英寸 (M4)", "iPad16,4": "iPad Pro 11 英寸 (M4)",
+	"iPad16,5": "iPad Pro 13 英寸 (M4)", "iPad16,6": "iPad Pro 13 英寸 (M4)",
+}
+
 func DeviceModel(platform, model string) string {
 	model = strings.TrimSpace(model)
 	if platform == "ios" {
 		if name := iphoneModels[model]; name != "" {
+			return name
+		}
+		if name := ipadModels[model]; name != "" {
 			return name
 		}
 		if strings.HasPrefix(model, "iPhone") {

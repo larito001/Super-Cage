@@ -24,7 +24,7 @@ destination="$PWD/_output/SuperCage.app"
 if [[ -e "$destination" ]]; then echo "$destination already exists. Move it away before signing another build." >&2; exit 1; fi
 plist="$source_app/Contents/Info.plist"
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" != io.github.lee-xeo.super-cage ||
-      "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" != Cage ]]; then
+      "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")" != SuperCage ]]; then
   echo 'The source is not a SuperCage application.' >&2; exit 1
 fi
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CageVersion' "$plist")" != "$version" ]]; then
