@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 var errGuestUpdateRequired = errors.New("环境组件需要更新，请先保存浏览器和编辑器中的修改。工作台终端与磁盘保留，编辑器内终端可能结束。")
@@ -209,7 +209,7 @@ func (s *Server) synchronizeEnvironment() error {
 	if recovering {
 		s.setMessage("正在恢复环境组件并重建清单，工作台终端保持运行…")
 	}
-	if err := s.runCage("up"); err != nil {
+	if err := s.runCage("vm-start"); err != nil {
 		return err
 	}
 	if err := s.attach(); err != nil {

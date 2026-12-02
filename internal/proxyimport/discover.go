@@ -19,25 +19,26 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 	"go.yaml.in/yaml/v3"
 )
 
 // Config exposes display metadata only. Data and subscription credentials stay
 // on the host; ID is a content-bound, session-specific handle, not a file path.
 type Config struct {
-	ID          string `json:"id"`
-	SourceID    string `json:"-"`
-	Client      string `json:"client"`
-	Name        string `json:"name"`
-	Current     bool   `json:"current"`
-	Nodes       int    `json:"nodes"`
-	Skipped     int    `json:"skipped"`
-	Warning     string `json:"warning,omitempty"`
-	Error       string `json:"error,omitempty"`
-	Refreshable bool   `json:"refreshable"`
-	Data        []byte `json:"-"`
-	URL         string `json:"-"`
+	ID             string `json:"id"`
+	SourceID       string `json:"-"`
+	Client         string `json:"client"`
+	Name           string `json:"name"`
+	Current        bool   `json:"current"`
+	Nodes          int    `json:"nodes"`
+	Skipped        int    `json:"skipped"`
+	Warning        string `json:"warning,omitempty"`
+	Error          string `json:"error,omitempty"`
+	Refreshable    bool   `json:"refreshable"`
+	MigrationGuide bool   `json:"migration_guide,omitempty"`
+	Data           []byte `json:"-"`
+	URL            string `json:"-"`
 }
 
 // Layout selects how a client directory is read. Plain scans top-level
@@ -52,7 +53,8 @@ const (
 	// app settings, while mihomo runs from work/ with work/config.yaml.
 	Party
 	// OixCloud is FlClash for oixCloud. Its root config.yaml holds app settings
-	// without nodes and profiles/*.yaml may be age-encrypted ciphertext.
+	// without nodes and profiles/*.yaml may be age-encrypted ciphertext or, in
+	// the com.follow builds, a private container starting with "FLEN".
 	OixCloud
 	// Surge reads the INI-style .conf profiles of Surge for Mac.
 	Surge
@@ -62,9 +64,20 @@ const (
 	// SakuraCat stores config.json and offline_cache.json in a private encoded
 	// format, so the directory only yields a migration notice.
 	SakuraCat
+	// FlClash keeps its runtime config.yaml at the root and profiles as
+	// profiles/<id>.yaml. The same directory holds Flutter's own JSON files,
+	// such as shared_preferences.json, which are never node configs.
+	FlClash
+	// ClashMi is Clash Mi. profiles.json lists each profile by its file name
+	// under profiles/ and records the one in use as current_id.
+	ClashMi
+	// Vortex clients on macOS share a cache path and bundle ID.
+	VortexCache
 )
 
 const encryptedConfigError = "配置文件使用 age 加密，SuperCage 不会解密私有配置，无法直接导入。请从原客户端或服务商导出明文 Clash/Mihomo YAML 后通过“添加来源”导入，或手动添加节点"
+
+const flenConfigError = "FlClash for oixCloud 的配置以私有加密格式保存，SuperCage 不会解密，无法直接导入。请从服务商用户中心或客户端的导出入口取得兼容的 Clash/Mihomo 订阅或 YAML 后通过“添加来源”导入，或手动添加节点"
 
 const sakuraCatConfigError = "SakuraCat 的配置使用私有格式保存，SuperCage 不会读取或解密，也不能把它的本机代理端口当作节点。请通过 SakuraCat 支持的导出入口或服务商用户中心取得个人 Clash/Mihomo 订阅、YAML 或节点分享链接，再通过“添加来源”导入"
 
@@ -105,8 +118,7 @@ func Locations(platform, home, dataHome, configHome string) []Location {
 		nyanpasuHome = filepath.Join(dataHome, "Clash Nyanpasu", "config")
 	}
 	out := []Location{
-		{"FlClash", filepath.Join(dataHome, "com.follow.clash"), Plain, ""},
-		{"FlClash", filepath.Join(dataHome, "com.follow.clash", "profiles"), Plain, ""},
+		{"FlClash", filepath.Join(dataHome, "com.follow.clash"), FlClash, ""},
 		{"FlClash for oixCloud", filepath.Join(dataHome, "com.oixcloud.clash"), OixCloud, ""},
 		{"Clash Verge Rev", filepath.Join(dataHome, "io.github.clash-verge-rev.clash-verge-rev"), Verge, ""},
 		// Clash Neo is a Verge fork and keeps the same profile layout.
@@ -130,16 +142,17 @@ func Locations(platform, home, dataHome, configHome string) []Location {
 			out = append(out, Location{"ClashX Meta", custom, Plain, ""})
 		}
 		out = append(out, Location{"ShadowsocksX-NG", filepath.Join(home, ".ShadowsocksX-NG"), Plain, ""})
+		out = append(out, Location{"Vortex (蓝天云 / SakuraCat)", filepath.Join(home, ".config", "com.vortex.helper"), VortexCache, ""})
 		out = append(out, surgeProfileDirectories(home)...)
 	}
 	if platform == "windows" {
 		out = append(out,
-			Location{"FlClash", filepath.Join(dataHome, "com.follow", "FlClash"), Plain, ""},
-			Location{"FlClash", filepath.Join(dataHome, "com.follow", "FlClash", "profiles"), Plain, ""},
-			Location{"FlClash", filepath.Join(dataHome, "com.follow", "clash"), Plain, ""},
-			Location{"FlClash", filepath.Join(dataHome, "com.follow", "clash", "profiles"), Plain, ""},
+			Location{"FlClash", filepath.Join(dataHome, "com.follow", "FlClash"), FlClash, ""},
+			Location{"FlClash", filepath.Join(dataHome, "com.follow", "clash"), FlClash, ""},
 			Location{"FlClash for oixCloud", filepath.Join(dataHome, "com.oixcloud", "FlClash"), OixCloud, ""},
+			Location{"FlClash for oixCloud", filepath.Join(dataHome, "com.follow", "FlClash for oixCloud"), OixCloud, ""},
 			Location{"SakuraCat", filepath.Join(dataHome, "SakuraCat", "SakuraCat"), SakuraCat, ""},
+			Location{"Clash Mi", filepath.Join(dataHome, "clashmi", "clashmi"), ClashMi, ""},
 			Location{"Clash / Mihomo", filepath.Join(home, ".config", "clash"), Plain, ""},
 			Location{"Clash Verge", filepath.Join(home, ".config", "clash-verge"), Verge, ""},
 			Location{"ShadowsocksR", filepath.Join(dataHome, "ShadowsocksR"), Plain, ""})
@@ -191,6 +204,9 @@ func Scan(locations []Location, key []byte) []Config {
 			} else if isAgeEncrypted(data) {
 				encrypted = true
 				c.Error = encryptedConfigError
+			} else if loc.Layout == OixCloud && isFlenContainer(data) {
+				encrypted = true
+				c.Error = flenConfigError
 			} else {
 				c.Data, c.Warning, err = nodeData(root, providers, data)
 				if err != nil {
@@ -226,6 +242,16 @@ func Scan(locations []Location, key []byte) []Config {
 			}
 		}
 		switch loc.Layout {
+		case VortexCache:
+			// Check only the directory entry; a .yaml suffix is not evidence
+			// of a particular brand, encoding or importable node list.
+			info, err := os.Lstat(filepath.Join(root, "config.yaml"))
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			notice := Config{Client: loc.Client, Name: "本机配置", Error: "检测到共享配置目录。私有缓存不能直接导入；如有服务商提供的明文 YAML 或订阅链接，请使用“添加来源”。", MigrationGuide: true}
+			signConfig(&notice, filepath.Join(root, "config.yaml"), key)
+			out = append(out, notice)
 		case SakuraCat:
 			// A future plain Clash/Mihomo config.json stays importable; anything
 			// else is reported once without echoing file names or content.
@@ -247,7 +273,7 @@ func Scan(locations []Location, key []byte) []Config {
 			signConfig(&notice, root, key, present...)
 			out = append(out, notice)
 		case OixCloud:
-			var encryptedFiles []string
+			var encryptedFiles, flenFiles []string
 			var fallbackErrors []Config
 			foundImportable := false
 			for _, subdir := range []string{"", "profiles"} {
@@ -261,7 +287,7 @@ func Scan(locations []Location, key []byte) []Config {
 						continue
 					}
 					ext := strings.ToLower(filepath.Ext(file.Name()))
-					if ext != ".yaml" && ext != ".yml" && ext != ".json" && ext != ".age" {
+					if (ext != ".yaml" && ext != ".yml" && ext != ".json" && ext != ".age") || flutterInternal[strings.ToLower(file.Name())] {
 						continue
 					}
 					if count >= 32 {
@@ -277,7 +303,11 @@ func Scan(locations []Location, key []byte) []Config {
 						continue
 					}
 					if encrypted {
-						encryptedFiles = append(encryptedFiles, rel)
+						if c.Error == flenConfigError {
+							flenFiles = append(flenFiles, rel)
+						} else {
+							encryptedFiles = append(encryptedFiles, rel)
+						}
 						continue
 					}
 					if ext == ".age" {
@@ -300,7 +330,14 @@ func Scan(locations []Location, key []byte) []Config {
 				}
 				signConfig(&notice, filepath.Join(root, "profiles"), key, encryptedFiles...)
 				out = append(out, notice)
-			} else if !foundImportable {
+			}
+			if len(flenFiles) > 0 {
+				sort.Strings(flenFiles)
+				notice := Config{Client: loc.Client, Name: "私有格式配置", Error: flenConfigError}
+				signConfig(&notice, root, key, flenFiles...)
+				out = append(out, notice)
+			}
+			if len(encryptedFiles) == 0 && len(flenFiles) == 0 && !foundImportable {
 				out = append(out, fallbackErrors...)
 			}
 		case Party:
@@ -409,6 +446,76 @@ func Scan(locations []Location, key []byte) []Config {
 			for _, p := range nyanpasuProfiles(data) {
 				add(filepath.Join("profiles", p.file), "", p.name, p.url, p.current)
 			}
+		case FlClash:
+			current := flclashCurrentProfile(root)
+			for _, subdir := range []string{"", "profiles"} {
+				files, err := listWithin(root, subdir)
+				if err != nil {
+					continue
+				}
+				count := 0
+				for _, file := range files {
+					name := file.Name()
+					ext := strings.ToLower(filepath.Ext(name))
+					if file.IsDir() || flutterInternal[strings.ToLower(name)] || (ext != ".yaml" && ext != ".yml" && ext != ".json") {
+						continue
+					}
+					if count >= 32 {
+						break
+					}
+					count++
+					label := name
+					isCurrent := subdir == "profiles" && current != "" && strings.TrimSuffix(name, filepath.Ext(name)) == current
+					if subdir == "" && (name == "config.yaml" || name == "config.json" || name == "gui-config.json") {
+						isCurrent = true
+						if name == "config.yaml" {
+							label = "当前生效配置"
+						}
+					}
+					c, ok, _ := build(filepath.Join(subdir, name), subdir, label, "", isCurrent)
+					// Other Flutter state can also be JSON. Only offer JSON files
+					// with importable nodes, as plain profiles may use this format.
+					if ok && (ext != ".json" || c.Error == "") {
+						out = append(out, c)
+					}
+				}
+			}
+		case ClashMi:
+			data, err := readWithin(root, "profiles.json")
+			if err != nil {
+				continue
+			}
+			var index struct {
+				Current  string `json:"current_id"`
+				Profiles []struct {
+					ID     string `json:"id"`
+					Remark string `json:"remark"`
+					URL    string `json:"url"`
+				} `json:"profiles"`
+			}
+			if json.Unmarshal(data, &index) != nil || len(index.Profiles) == 0 {
+				continue
+			}
+			// Put the current profile first so the scan limit includes it.
+			// Clash Mi falls back to its first entry for an unknown ID.
+			for i, item := range index.Profiles {
+				if item.ID == index.Current {
+					copy(index.Profiles[1:i+1], index.Profiles[:i])
+					index.Profiles[0] = item
+					break
+				}
+			}
+			for i, item := range index.Profiles[:min(64, len(index.Profiles))] {
+				ext := strings.ToLower(filepath.Ext(item.ID))
+				if filepath.Base(item.ID) != item.ID || strings.ContainsAny(item.ID, `/\\`) || (ext != ".yaml" && ext != ".yml") {
+					continue
+				}
+				name := item.Remark
+				if name == "" {
+					name = "已保存的配置"
+				}
+				add(filepath.Join("profiles", item.ID), "", name, item.URL, i == 0)
+			}
 		case Surge:
 			files, err := os.ReadDir(root)
 			if err != nil {
@@ -430,17 +537,25 @@ func Scan(locations []Location, key []byte) []Config {
 			if err != nil {
 				continue
 			}
-			count := 0
-			for _, file := range files {
-				ext := strings.ToLower(filepath.Ext(file.Name()))
-				if file.IsDir() || (ext != ".yaml" && ext != ".yml" && ext != ".json") {
-					continue
+			// Reserve slots for current configs before opening the first 32
+			// files. ReadDir already orders the remaining names.
+			remaining := 32
+			for _, current := range []bool{true, false} {
+				for _, file := range files {
+					if remaining == 0 {
+						break
+					}
+					name := file.Name()
+					if file.IsDir() || isCurrentPlainConfig(name) != current {
+						continue
+					}
+					ext := strings.ToLower(filepath.Ext(name))
+					if ext != ".yaml" && ext != ".yml" && ext != ".json" {
+						continue
+					}
+					add(name, "", name, "", current)
+					remaining--
 				}
-				if count >= 32 {
-					break
-				}
-				count++
-				add(file.Name(), "", file.Name(), "", file.Name() == "config.yaml" || file.Name() == "config.json" || file.Name() == "gui-config.json")
 			}
 		}
 	}
@@ -451,6 +566,51 @@ func Scan(locations []Location, key []byte) []Config {
 		return out[i].Current && !out[j].Current
 	})
 	return out
+}
+
+func isCurrentPlainConfig(name string) bool {
+	if runtime.GOOS == "windows" {
+		name = strings.ToLower(name)
+	}
+	return name == "config.yaml" || name == "config.json" || name == "gui-config.json"
+}
+
+// flutterInternal lists files Flutter plugins write into a FlClash-family data
+// directory: shared_preferences_windows/linux and flutter_cache_manager.
+var flutterInternal = map[string]bool{
+	"shared_preferences.json": true,
+	"libcachedimagedata.json": true,
+}
+
+// flclashCurrentProfile returns the currentProfileId FlClash saves, as a JSON
+// string, under "flutter.config" in shared_preferences.json. The id may be a
+// string or a number depending on the release; anything unexpected yields "".
+func flclashCurrentProfile(root string) string {
+	data, err := readWithin(root, "shared_preferences.json")
+	if err != nil {
+		return ""
+	}
+	var prefs struct {
+		Config string `json:"flutter.config"`
+	}
+	if json.Unmarshal(data, &prefs) != nil || prefs.Config == "" {
+		return ""
+	}
+	var config struct {
+		Current json.RawMessage `json:"currentProfileId"`
+	}
+	if json.Unmarshal([]byte(prefs.Config), &config) != nil || len(config.Current) == 0 {
+		return ""
+	}
+	var id string
+	if json.Unmarshal(config.Current, &id) != nil {
+		var n json.Number
+		if json.Unmarshal(config.Current, &n) != nil {
+			return ""
+		}
+		id = n.String()
+	}
+	return id
 }
 
 type nyanpasuProfile struct {
@@ -560,6 +720,12 @@ func isAgeEncrypted(data []byte) bool {
 		bytes.HasPrefix(trimmed, []byte("-----BEGIN AGE ENCRYPTED FILE-----\r\n"))
 }
 
+// isFlenContainer only matches the four-byte "FLEN" marker; the container's
+// cipher is undocumented and Cage never attempts to decode it.
+func isFlenContainer(data []byte) bool {
+	return bytes.HasPrefix(data, []byte("FLEN"))
+}
+
 func listWithin(root, subdir string) ([]os.DirEntry, error) {
 	if subdir == "" {
 		return os.ReadDir(root)
@@ -626,6 +792,30 @@ func readWithin(root, relative string) ([]byte, error) {
 	return data, nil
 }
 
+// providerPath maps a proxy-provider cache path to a path relative to root.
+// Some clients, such as FlClash on Windows, record an absolute path; it is
+// accepted only when it lies under root, and readWithin still rejects links
+// that leave root.
+func providerPath(root, providers, path string) (string, bool) {
+	if filepath.IsLocal(path) {
+		return filepath.Join(providers, path), true
+	}
+	if !filepath.IsAbs(path) {
+		return "", false
+	}
+	if rel, err := filepath.Rel(root, path); err == nil && filepath.IsLocal(rel) {
+		return rel, true
+	}
+	// root has its links resolved, while the client may have recorded the
+	// same directory through a link or a Windows short name.
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(root, filepath.Join(dir, filepath.Base(path)))
+	return rel, err == nil && filepath.IsLocal(rel)
+}
+
 func nodeData(root, providers string, data []byte) ([]byte, string, error) {
 	var input struct {
 		DNS       yaml.Node        `yaml:"dns"`
@@ -658,11 +848,12 @@ func nodeData(root, providers string, data []byte) ([]byte, string, error) {
 	sort.Strings(names)
 	for i, name := range names {
 		provider := input.Providers[name]
-		if i >= 32 || !filepath.IsLocal(provider.Path) {
+		path, ok := providerPath(root, providers, provider.Path)
+		if i >= 32 || !ok {
 			missing++
 			continue
 		}
-		cached, err := readWithin(root, filepath.Join(providers, provider.Path))
+		cached, err := readWithin(root, path)
 		total += len(cached)
 		if err != nil || total > managedproxy.MaxImport {
 			missing++

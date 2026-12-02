@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
-	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
@@ -91,17 +91,17 @@ func selectPhysicalInterface(route, hardware, nwi string, usable map[string]bool
 	if strings.TrimSpace(nwi) == "" {
 		return "", errors.New("无法读取系统网络状态，请检查主机网络或重启 SuperCage 后重试")
 	}
-	physical := map[string]bool{}
+	candidates := map[string]*uplink{}
 	for _, line := range strings.Split(hardware, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) == 2 && fields[0] == "Device:" && usable[fields[1]] && !isVirtualMACInterface(fields[1]) {
-			physical[fields[1]] = true
+		if len(fields) == 2 && fields[0] == "Device:" {
+			candidates[fields[1]] = &uplink{Name: fields[1], Physical: !isVirtualMACInterface(fields[1]), IPv4: usable[fields[1]]}
 		}
 	}
 	// scutil lists interfaces in network priority order. Only its reachable
 	// IPv4 section is relevant to the proxy's IPv4 infrastructure transport.
-	inIPv4, candidate := false, ""
-	reachable := []string{}
+	inIPv4, listed := false, ""
+	position := uint64(0)
 	for _, line := range strings.Split(nwi, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "IPv4 network interface information") {
@@ -114,24 +114,24 @@ func selectPhysicalInterface(route, hardware, nwi string, usable map[string]bool
 		}
 		fields := strings.Fields(line)
 		if len(fields) >= 3 && fields[1] == ":" && fields[2] == "flags" {
-			candidate = fields[0]
+			listed = fields[0]
 		}
-		if strings.HasPrefix(line, "reach") && strings.Contains(line, "(Reachable)") && physical[candidate] {
-			reachable = append(reachable, candidate)
+		if c := candidates[listed]; c != nil && !c.Routed && strings.HasPrefix(line, "reach") && strings.Contains(line, "(Reachable)") {
+			position++
+			c.Routed, c.Metric = true, position
 		}
 	}
+	// The interface of the default route comes before the priority order.
 	for _, line := range strings.Split(route, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 2 && fields[0] == "interface:" {
-			for _, name := range reachable {
-				if fields[1] == name {
-					return name, nil
-				}
+			if c := candidates[fields[1]]; c != nil {
+				c.Metric = 0
 			}
 		}
 	}
-	if len(reachable) > 0 {
-		return reachable[0], nil
+	if name, ok := bestUplink(candidates); ok {
+		return name, nil
 	}
 	return "", errors.New("未找到可用的物理 IPv4 网卡；SuperCage 外网保持关闭，请连接网络后重试")
 }
@@ -172,18 +172,42 @@ func BindInterface(data []byte, name string) ([]byte, error) {
 	return yaml.Marshal(config)
 }
 
+// Address checks also protect old runtime files. A malformed per-node route
+// makes BindingMatches fail, but must not hide a retired local server.
+type routeField struct {
+	value   string
+	invalid bool
+}
+
+func (f *routeField) UnmarshalYAML(node *yaml.Node) error {
+	f.invalid = node.Decode(&f.value) != nil
+	return nil
+}
+
+type runtimeBindings struct {
+	Interface string `yaml:"interface-name"`
+	Proxies   []struct {
+		Server      string     `yaml:"server"`
+		DialerProxy routeField `yaml:"dialer-proxy"`
+		Interface   routeField `yaml:"interface-name"`
+	} `yaml:"proxies"`
+}
+
+// A service monitors one active runtime. Keep only the routing fields of
+// the most recently decoded file; every reader still checks the file bytes.
+var lastBindings parsedConfig[*runtimeBindings]
+
+func readRuntimeBindings(path string) (*runtimeBindings, error) {
+	return lastBindings.read(path, math.MaxInt64, func(data []byte) (*runtimeBindings, error) {
+		var config runtimeBindings
+		err := yaml.Unmarshal(data, &config)
+		return &config, err
+	})
+}
+
 func BoundInterface(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	config, err := readRuntimeBindings(path)
 	if err != nil {
-		return "", err
-	}
-	var config struct {
-		Interface string `yaml:"interface-name"`
-		Proxies   []struct {
-			Server string `yaml:"server"`
-		} `yaml:"proxies"`
-	}
-	if err := yaml.Unmarshal(data, &config); err != nil {
 		return "", err
 	}
 	local := newLocalServers()
@@ -202,29 +226,18 @@ func BindingMatches(path, physical string) bool {
 	if physical == "" {
 		return false
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var config struct {
-		Interface string `yaml:"interface-name"`
-		Proxies   []struct {
-			Server      string `yaml:"server"`
-			DialerProxy string `yaml:"dialer-proxy"`
-			Interface   string `yaml:"interface-name"`
-		} `yaml:"proxies"`
-	}
-	if err := yaml.Unmarshal(data, &config); err != nil || config.Interface != physical {
+	config, err := readRuntimeBindings(path)
+	if err != nil || config.Interface != physical {
 		return false
 	}
 	local := newLocalServers()
 	var resolver *nodeInterfaceResolver
 	for _, proxy := range config.Proxies {
-		if local.contains(proxy.Server) {
+		if proxy.DialerProxy.invalid || proxy.Interface.invalid || local.contains(proxy.Server) {
 			return false
 		}
-		want := resolveNodeInterface(proxy.Server, proxy.DialerProxy, physical, &resolver)
-		have := proxy.Interface
+		want := resolveNodeInterface(proxy.Server, proxy.DialerProxy.value, physical, &resolver)
+		have := proxy.Interface.value
 		if have == physical {
 			have = ""
 		}

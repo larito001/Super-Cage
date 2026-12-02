@@ -536,6 +536,11 @@ func (a *HostAgent) startRoutinesAndWait(ctx context.Context, errCh <-chan error
 	ctxHA, cancelHA := context.WithCancel(ctx)
 	go func() {
 		haErr := a.startHostAgentRoutines(ctxHA)
+		if haErr != nil && ctxHA.Err() != nil {
+			// Shutting down ended the routines: the VM is not running.
+			logrus.WithError(haErr).Info("The host agent routines ended with the shutdown")
+			return
+		}
 		a.emitStatusUpdate(ctx, func(st *events.Status) {
 			st.SSHLocalPort = a.sshLocalPort
 			st.PortForward = nil
@@ -622,7 +627,12 @@ func (a *HostAgent) startHostAgentRoutines(ctx context.Context) error {
 		essentialRequirements = a.essentialWinRequirements()
 	}
 
-	if err := a.waitForRequirements("essential", essentialRequirements); err != nil {
+	if err := a.waitForRequirements(ctx, "essential", essentialRequirements); err != nil {
+		if ctx.Err() != nil {
+			// Shutting down: the guest is powering off, and the clean-ups
+			// for mounts and forwards set up from here on would never run.
+			return err
+		}
 		errs = append(errs, err)
 	}
 
@@ -688,16 +698,18 @@ ln -sf "${SSH_AUTH_SOCK}" /run/host-services/ssh-auth.sock`
 
 	hasGuestAgentDaemon := !*a.instConfig.Plain && *a.instConfig.OS == limatype.LINUX
 	var bootDone chan struct{}
+	var bootDeadline time.Time
 	if hasGuestAgentDaemon {
 		go a.watchGuestAgentEvents(ctx)
 		go a.startTimeSync(ctx)
 		if a.showProgress {
 			bootDone = make(chan struct{})
+			bootDeadline = time.Now().Add(cloudInitMonitorTimeout)
 			cloudInitDone := make(chan struct{})
 			go func() {
 				// Progress mode follows a first boot that may download packages
 				// for a long time; the caller's idle timeout detects a stall.
-				timeoutCtx, cancel := context.WithTimeout(ctx, cloudInitMonitorTimeout)
+				timeoutCtx, cancel := context.WithDeadline(ctx, bootDeadline)
 				defer cancel()
 
 				a.watchCloudInitProgress(timeoutCtx, bootDone)
@@ -716,7 +728,7 @@ ln -sf "${SSH_AUTH_SOCK}" /run/host-services/ssh-auth.sock`
 		optionalRequirements = a.optionalWinRequirements()
 	}
 
-	if err := a.waitForRequirements("optional", optionalRequirements); err != nil {
+	if err := a.waitForRequirements(ctx, "optional", optionalRequirements); err != nil {
 		errs = append(errs, err)
 	}
 	if hasGuestAgentDaemon {
@@ -729,12 +741,7 @@ ln -sf "${SSH_AUTH_SOCK}" /run/host-services/ssh-auth.sock`
 		}
 	}
 
-	finalRequirements := a.finalRequirements()
-	if *a.instConfig.OS == limatype.WINDOWS {
-		finalRequirements = a.finalWinRequirements()
-	}
-
-	if err := a.waitForRequirements("final", finalRequirements); err != nil {
+	if err := a.waitForFinalRequirements(ctx, bootDeadline); err != nil {
 		errs = append(errs, err)
 	} else if bootDone != nil {
 		close(bootDone)
@@ -858,6 +865,11 @@ func (a *HostAgent) watchGuestAgentEvents(ctx context.Context) {
 		return err
 	})
 
+	const (
+		minRetryBackoff = 2 * time.Second
+		maxRetryBackoff = 10 * time.Second
+	)
+	retryBackoff := minRetryBackoff
 	for {
 		client := a.getClient()
 		if client == nil || !isGuestAgentSocketAccessible(ctx, client) {
@@ -867,10 +879,14 @@ func (a *HostAgent) watchGuestAgentEvents(ctx context.Context) {
 		}
 		client, err := a.getOrCreateClient(ctx)
 		if err == nil {
+			started := time.Now()
 			if err := a.processGuestAgentEvents(ctx, client); err != nil {
 				if !errors.Is(err, context.Canceled) {
 					logrus.WithError(err).Warn("guest agent events closed unexpectedly")
 				}
+			}
+			if time.Since(started) >= 5*time.Second {
+				retryBackoff = minRetryBackoff
 			}
 		} else {
 			if !strings.Contains(err.Error(), context.Canceled.Error()) {
@@ -880,8 +896,9 @@ func (a *HostAgent) watchGuestAgentEvents(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(10 * time.Second):
+		case <-time.After(retryBackoff):
 		}
+		retryBackoff = min(retryBackoff*2, maxRetryBackoff)
 	}
 }
 
@@ -1369,15 +1386,19 @@ exit 1
 `, iid)
 }
 
-func (a *HostAgent) cloudInitProbeCommand(ctx context.Context) *exec.Cmd {
+func (a *HostAgent) cloudInitCommand(ctx context.Context, script string) *exec.Cmd {
 	sshAddress, sshPort := a.sshAddressPort()
 	bin, args := a.sshBinaryAndCommandArgs()
 	args = append(args, "-T", "-p", strconv.Itoa(sshPort), sshAddress, "sh", "-s")
 	cmd := exec.CommandContext(ctx, bin, args...)
 	hideResourceProbe(cmd)
 	cmd.WaitDelay = time.Second
-	cmd.Stdin = strings.NewReader(cloudInitCompletedProbeScript(a.iid))
+	cmd.Stdin = strings.NewReader(script)
 	return cmd
+}
+
+func (a *HostAgent) cloudInitProbeCommand(ctx context.Context) *exec.Cmd {
+	return a.cloudInitCommand(ctx, cloudInitCompletedProbeScript(a.iid))
 }
 
 func (a *HostAgent) probeCloudInitCompleted(ctx context.Context) bool {
@@ -1399,14 +1420,7 @@ func (a *HostAgent) probeCloudInitCompleted(ctx context.Context) bool {
 type cloudInitStream func(ctx context.Context, read func(io.Reader)) error
 
 func (a *HostAgent) cloudInitStreamCommand(ctx context.Context) *exec.Cmd {
-	sshAddress, sshPort := a.sshAddressPort()
-	bin, args := a.sshBinaryAndCommandArgs()
-	args = append(args, "-T", "-p", strconv.Itoa(sshPort), sshAddress, "sh", "-s")
-	cmd := exec.CommandContext(ctx, bin, args...)
-	hideResourceProbe(cmd)
-	cmd.WaitDelay = time.Second
-	cmd.Stdin = strings.NewReader(cloudInitLogStreamScript)
-	return cmd
+	return a.cloudInitCommand(ctx, cloudInitLogStreamScript)
 }
 
 func (a *HostAgent) streamCloudInitLog(ctx context.Context, read func(io.Reader)) error {

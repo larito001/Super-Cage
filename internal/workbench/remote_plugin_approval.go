@@ -14,9 +14,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/sylvinus/agent-vm/internal/desktop"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/remotehost"
+	"github.com/Lee-xeo/Claude-Cage/internal/desktop"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -35,6 +35,7 @@ type remoteApprovalPrompt struct {
 	Tool      string `json:"tool,omitempty"`
 	Project   string `json:"project,omitempty"`
 	Dir       string `json:"dir,omitempty"`
+	Shell     string `json:"shell,omitempty"`
 	Command   string `json:"command,omitempty"`
 	Arguments string `json:"arguments,omitempty"`
 	FromView  bool   `json:"from_view,omitempty"`
@@ -346,6 +347,9 @@ func validateRemoteApprovalPrompt(p remoteApprovalPrompt) error {
 		if err := check(p.Dir, 1024); err != nil {
 			return err
 		}
+		if err := check(p.Shell, 32); err != nil {
+			return err
+		}
 		return check(p.Project, 1024)
 	case "tool":
 		if strings.TrimSpace(p.Plugin) == "" || strings.TrimSpace(p.Tool) == "" {
@@ -372,13 +376,21 @@ func formatRemoteApprovalDialog(hostName string, p remoteApprovalPrompt) (title,
 		label = "远程主机"
 	}
 	if p.Kind == "command" {
-		project := filepath.Base(p.Project)
-		if project == "" || project == "." || project == string(filepath.Separator) {
-			project = p.Project
+		projectLine := ""
+		if strings.TrimSpace(p.Project) != "" {
+			project := filepath.Base(p.Project)
+			if project == "" || project == "." || project == string(filepath.Separator) {
+				project = p.Project
+			}
+			projectLine = "\n项目「" + project + "」"
+		}
+		shellLine := ""
+		if p.Shell != "" {
+			shellLine = "\nShell　" + p.Shell
 		}
 		return fmt.Sprintf("允许在远程主机「%s」上运行命令？", label),
-			"远程主机　" + label + "\n项目「" + project + "」\n目录　" + p.Dir + "\n\n" + p.Command +
-				"\n\n命令将以远程主机的系统账户权限在该服务器上运行。「始终允许」会记住远程主机上对该项目的授权，以后在该项目中运行命令不再询问；可在插件页随时撤销。"
+			"远程主机　" + label + projectLine + "\n目录　" + p.Dir + shellLine + "\n\n" + p.Command +
+				"\n\n命令将以远程主机的系统账户权限在该服务器上运行。「始终允许」会记住远程主机上的授权，以后运行命令不再询问；可在插件页随时撤销。"
 	}
 	title = fmt.Sprintf("允许远程主机「%s」上的 AI 助手使用插件？", label)
 	source := ""

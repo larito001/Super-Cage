@@ -19,9 +19,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"github.com/miekg/dns"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/usererror"
 )
 
 //go:embed browser-check.html
@@ -34,8 +35,12 @@ func ProbeExitIP(ctx context.Context, cfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return probeExitIP(ctx, e, exitProbeReachabilityURL)
+	return probeExitIP(context.WithValue(ctx, selectedRouteProbe{}, true), e, exitProbeReachabilityURL)
 }
+
+// selectedRouteProbe marks a probe through the applied route, whose hops are
+// the ones the core log consumer maps REALITY failures to.
+type selectedRouteProbe struct{}
 
 // exitProbeService is a fixed public IPv4 echo endpoint. Each one is reached
 // only through the selected proxy, so any of them measures the same egress.
@@ -66,6 +71,12 @@ var exitProbeServices = []exitProbeService{
 // cannot reach the internet from one whose exit blocks the echo services; its
 // response never supplies an exit IP.
 const exitProbeReachabilityURL = "https://www.gstatic.com/generate_204"
+
+// The exit check accepts only a public IPv4 address. A node whose exit
+// cannot reach IPv4 destinations ends each request the same way as a
+// handshake problem, with an EOF, so the advice for an EOF names that
+// requirement beside the handshake and node causes instead of picking one.
+const exitProbeIPv4Hint = "出口检测只接受公网 IPv4，节点出口只能访问 IPv6 地址时也可能这样中断，可先向代理服务商确认节点提供 IPv4 出口"
 
 const (
 	// exitProbeRequestTimeout bounds each individual echo service attempt.
@@ -106,7 +117,31 @@ var (
 	// same proxy reached the fixed reachability target, so the exit most
 	// likely blocks the echo services rather than the node being down.
 	ErrExitProbeBlocked = errors.New("exit probe services blocked by the proxy exit")
+	// ErrRealityAuthFailed reports that the managed proxy core logged a failed
+	// REALITY handshake with a proxy server while the exit probe ran.
+	ErrRealityAuthFailed = errors.New("proxy REALITY authentication failed")
+	// The remaining steps at which the managed proxy core logged that it
+	// could not reach a node while the exit probe ran; reaching the node's
+	// port is ErrProxyConnectFailed.
+	ErrProxyBindFailed      = errors.New("proxy could not leave through its network interface")
+	ErrProxyResolveFailed   = errors.New("proxy node address not resolved")
+	ErrProxyHandshakeFailed = errors.New("proxy node did not accept the handshake")
+	// ErrInterfaceDialRefused reports that Windows refused the managed proxy
+	// core's own connection to a proxy server (WSAEADDRNOTAVAIL) while the
+	// exit probe ran, so no request left the host.
+	ErrInterfaceDialRefused = errors.New("proxy core dial refused by the host interface")
 )
+
+// ExitProbeTransient reports whether an exit probe failed only because every
+// request timed out, with nothing but timeouts in the core's dial log
+// meanwhile. The live monitor may take such a sample again within the network
+// lease it already holds. Every other failure, such as a node that refused,
+// failed authentication or closed the connection, is definite: the gate
+// closes at once. Each return in probeExitIPServices that reports a timeout
+// must keep this true; nothing else may.
+func ExitProbeTransient(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded)
+}
 
 type exitProbeStageTiming struct {
 	stage      string
@@ -129,6 +164,7 @@ type exitProbeResult struct {
 // service. Every request uses the same proxied client; no result is accepted
 // unless it passes the same validation, so a fallback never widens the check.
 func probeExitIPServices(ctx context.Context, client *http.Client, services []exitProbeService, stagger time.Duration, reachability string) (string, error) {
+	probeStarted := time.Now()
 	requestCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan exitProbeResult, len(services))
@@ -143,6 +179,9 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	allTimedOut := true
 	allProxyConnectFailed := true
 	allTLSHandshakeFailed := true
+	allSchemeMismatch := true
+	allHandshakeInterruptions := true
+	allHandshakeUnanswered := true
 	started, pending := 1, 1
 	start(0)
 	timer := time.NewTimer(stagger)
@@ -173,14 +212,25 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		diagnostics.Log("warn", "exit-probe", fmt.Sprintf("service=%s stage=%s dial_ms=%d tls_ms=%d ttfb_ms=%d duration_ms=%d error=%v cause=%v", service.id, result.timing.stage, result.timing.dialMS, result.timing.tlsMS, result.timing.ttfbMS, result.duration.Milliseconds(), result.err, errors.Unwrap(result.err)))
 		failures[result.index] = service.name + "：" + result.err.Error()
 		var networkError net.Error
-		if !errors.Is(result.err, context.DeadlineExceeded) && !(errors.As(result.err, &networkError) && networkError.Timeout()) {
+		timedOut := errors.Is(result.err, context.DeadlineExceeded) || (errors.As(result.err, &networkError) && networkError.Timeout())
+		if !timedOut {
 			allTimedOut = false
 		}
 		if !result.timing.proxyError {
 			allProxyConnectFailed = false
 		}
+		interrupted := result.timing.tlsError && connectionInterrupted(result.err)
+		if !interrupted {
+			allHandshakeInterruptions = false
+		}
+		if !interrupted && !(result.timing.tlsError && timedOut) {
+			allHandshakeUnanswered = false
+		}
 		if !result.timing.tlsError {
 			allTLSHandshakeFailed = false
+		}
+		if !errors.Is(result.err, http.ErrSchemeMismatch) {
+			allSchemeMismatch = false
 		}
 		if pending == 0 && started < len(services) && ctx.Err() == nil {
 			start(started)
@@ -197,6 +247,31 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return "", usererror.Wrap("通过所选代理查询出口 IP", ctx.Err(), "外网保持关闭。")
 	}
+	failure, onlyCoreTimeouts := coreDialFailure(probeStarted)
+	if failure != nil && allHandshakeUnanswered {
+		// The core never reached the node, so the tunnel carried nothing to a
+		// target site: the timeout or EOF each service saw in its handshake is
+		// a consequence, and what they suggest would not help. The core log is
+		// shared with other traffic, so it never explains a request that got
+		// an answer, a certificate or another error of its own.
+		if selected, _ := ctx.Value(selectedRouteProbe{}).(bool); !selected {
+			failure.Hop = ""
+		}
+		return "", dialFailureError(failure, reported, "外网保持关闭。", allTimedOut && onlyCoreTimeouts)
+	}
+	if allSchemeMismatch {
+		// A plain HTTP answer proves the node is reachable, so the
+		// connectivity check and the ClientHello hints would not help. Trojan
+		// and similar servers hand unauthenticated or unparsable streams to a
+		// fallback web server, which produces exactly this answer.
+		return "", usererror.New("通过所选代理建立 TLS 连接", strings.Join(reported, "；"), "节点没有按代理协议转发请求，而是直接返回了网页响应，常见于节点的密码、协议、端口或传输设置与服务端不一致，或代理核心与该节点不兼容；请核对节点配置后重新导入并应用，或切换代理节点；外网保持关闭。", errors.Join(ErrTLSHandshakeFailed, http.ErrSchemeMismatch))
+	}
+	if allHandshakeInterruptions && coreInterfaceDialRefused(probeStarted) {
+		// The core log is shared with concurrent requests. Its refusal can
+		// explain an interrupted handshake, but never a response, timeout,
+		// certificate failure or another specific error from this probe.
+		return "", interfaceDialRefusedError(reported)
+	}
 	if allTLSHandshakeFailed && !allTimedOut {
 		// The bundled core grants a SOCKS5 CONNECT before it dials the node,
 		// so a refused, unauthenticated or unroutable node also ends here as
@@ -204,10 +279,16 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		// connectivity address has a handshake problem.
 		if reachability != "" && ctx.Err() == nil {
 			if reached, _ := proxyReaches(ctx, client, reachability); !reached {
-				return "", usererror.New("代理节点无法连通", strings.Join(reported, "；"), "通过所选代理访问连通性检查地址也未成功，节点可能无法连通；请检查节点地址、端口、账号密码以及本机到节点的网络，或切换节点；外网保持关闭。", ErrProxyConnectFailed)
+				if diagnostics.Default() != nil && failure == nil {
+					// The core logs every node it cannot reach, and it logged
+					// none during this probe: the node most likely took the
+					// connection and closed it without carrying anything.
+					return "", usererror.Coded("node.forward.closed", "经代理节点转发请求", strings.Join(reported, "；"), "连通性检查地址同样没有应答，而代理核心没有记录到连接节点失败：节点很可能接受了连接，却没有转发数据。常见于节点的密码、UUID、加密方式或传输设置与服务端不一致，或服务商已停用该节点；REALITY 节点缺少 client-fingerprint，或 client-fingerprint、public-key、short-id 与服务端不一致时也会这样，可在节点 YAML 中添加 client-fingerprint: chrome 并核对 REALITY 参数。请更新订阅或核对节点配置后重新导入并应用，或切换节点。"+exitProbeIPv4Hint+"；外网保持关闭。", ErrProxyConnectFailed)
+				}
+				return "", usererror.New("代理节点无法连通", strings.Join(reported, "；"), "通过所选代理访问连通性检查地址也未成功，节点可能无法连通；请检查节点地址、端口、账号密码以及本机到节点的网络，或切换节点；"+exitProbeIPv4Hint+"；外网保持关闭。", ErrProxyConnectFailed)
 			}
 		}
-		return "", usererror.New("TLS 握手失败", strings.Join(reported, "；"), "所选代理链路在 TLS 握手阶段中断（如返回 EOF），可尝试在“设置 → 网络与代理”开启“TLS ClientHello 分段传输兼容模式”；若使用未设置 client-fingerprint 的 VMess/VLESS/Trojan 等 TLS/gRPC 节点，也可尝试在节点 YAML 中添加 client-fingerprint: safari 或 firefox 后重新导入并应用，或切换代理节点；外网保持关闭。", ErrTLSHandshakeFailed)
+		return "", usererror.New("TLS 握手失败", strings.Join(reported, "；"), "所选代理链路在 TLS 握手阶段中断（如返回 EOF）。"+exitProbeIPv4Hint+"；确认支持 IPv4 后，可尝试在“设置 → 网络与代理”开启“TLS ClientHello 分段传输兼容模式”；若使用未设置 client-fingerprint 的 VMess/VLESS/Trojan 等 TLS/gRPC 节点，也可尝试在节点 YAML 中添加 client-fingerprint: safari 或 firefox 后重新导入并应用，或切换代理节点；外网保持关闭。", ErrTLSHandshakeFailed)
 	}
 	if allTimedOut {
 		title := "实时出口采样超时"
@@ -237,6 +318,190 @@ func probeExitIPServices(ctx context.Context, client *http.Client, services []ex
 		return "", usererror.New("代理连接失败", strings.Join(reported, "；"), "未能通过所选代理建立连接，请检查代理核心与节点状态；外网保持关闭。", ErrProxyConnectFailed)
 	}
 	return "", errors.New("通过所选代理查询出口 IP 失败：" + strings.Join(reported, "；") + "。未能确认出口时，外网保持关闭。")
+}
+
+// coreDialFailure returns why the managed proxy core could not reach a node
+// since the probe started: the failure it logged most often, the earliest one
+// among equals, and its hop when every record of it names the same one. It
+// names a domain server only when every record of it does.
+// onlyTimeouts requires every classified failure in that window to be a timeout.
+func coreDialFailure(since time.Time) (failure *managedproxy.DialFailure, onlyTimeouts bool) {
+	store := diagnostics.Default()
+	if store == nil {
+		return nil, false
+	}
+	events, err := store.EventsSince(since, "proxy")
+	if err != nil {
+		return nil, false
+	}
+	type kind struct{ stage, cause string }
+	counts, hops, ips := map[kind]int{}, map[kind]map[string]bool{}, map[kind]bool{}
+	var most kind
+	onlyTimeouts = true
+	for _, event := range events {
+		failure, ok := managedproxy.ParseDialFailure(event.Message)
+		if !ok {
+			continue
+		}
+		k := kind{failure.Stage, failure.Cause}
+		if failure.Cause != "timeout" {
+			onlyTimeouts = false
+		}
+		if hops[k] == nil {
+			hops[k] = map[string]bool{}
+		}
+		counts[k]++
+		hops[k][failure.Hop] = true
+		ips[k] = ips[k] || !failure.DomainServer
+		if counts[k] > counts[most] {
+			most = k
+		}
+	}
+	if counts[most] == 0 {
+		return nil, false
+	}
+	failure = &managedproxy.DialFailure{Stage: most.stage, Cause: most.cause, DomainServer: !ips[most]}
+	if len(hops[most]) == 1 {
+		for hop := range hops[most] {
+			failure.Hop = hop
+		}
+	}
+	return failure, onlyTimeouts
+}
+
+// dialFailureError says at which step the core was stopped, in the words of
+// that step: what to check differs for each, and none of them is helped by
+// what a failed handshake with the target site would suggest. closed ends the
+// message with what the failure means for the check that met it.
+func dialFailureError(failure *managedproxy.DialFailure, reported []string, closed string, probeTimedOut bool) error {
+	node := "代理节点"
+	switch failure.Hop {
+	case managedproxy.RouteHopSingle:
+		node = "所选代理节点"
+	case managedproxy.RouteHopRelay:
+		node = "代理链中的中转节点"
+	case managedproxy.RouteHopExit:
+		node = "代理链中的最终出口节点"
+	}
+	const notTheTarget = "这不是目标网站的 TLS 问题，开启“TLS ClientHello 分段传输兼容模式”不会有帮助。"
+	action, reason, next, cause := "", "", "", error(nil)
+	switch failure.Stage {
+	case managedproxy.DialStageBind:
+		action, cause = "经本机网卡连接代理节点", ErrProxyBindFailed
+		notTheNode := "这不是节点、TLS 或加密 DNS 的问题，更换节点或 DNS 端点不会有帮助；"
+		switch failure.Cause {
+		case "interface-missing":
+			reason = "代理核心绑定的本机网卡已不存在，连接没有离开本机"
+			next = "常见于网卡被禁用或拔出、拨号或热点断开。Cage 发现网卡变化后会自动重新绑定，请确认本机网络已连接后重新检测。" + notTheNode + closed
+		case "address-unavailable":
+			reason = "系统拒绝从代理核心绑定的本机网卡发出连接（地址不可用），连接没有离开本机"
+			next = "常见于该网卡没有可用的 IPv4 地址，或本机的其他代理软件、虚拟网卡、网络过滤驱动接管了它。请确认该网卡能正常上网，暂时关闭其他代理软件的 TUN 模式后重新检测。" + notTheNode + closed
+		default:
+			reason = "系统拒绝代理核心经本机网卡发出连接，连接没有离开本机"
+			next = "请检查安全软件或防火墙是否拦截了 Cage 的代理核心，然后重新检测。" + notTheNode + closed
+		}
+	case managedproxy.DialStageResolve:
+		action, cause = "解析代理节点地址", ErrProxyResolveFailed
+		if failure.Cause == "not-found" {
+			reason = node + "的域名没有解析到地址"
+			next = "请核对该节点的服务器域名是否仍然有效，订阅可能已更换地址，可先更新订阅；若该域名只能由服务商指定的 DNS 解析，请为该订阅填写节点 DNS。" + closed
+		} else {
+			reason = "用于解析" + node + "域名的 DNS 均没有应答"
+			next = "请确认本机网络已连接并能访问这些 DNS；Cage 不会改用系统 DNS。若服务商指定了节点 DNS，请核对其地址。" + closed
+		}
+	case managedproxy.DialStageConnect:
+		action, cause = "连接代理节点", ErrProxyConnectFailed
+		switch failure.Cause {
+		case "refused":
+			reason = node + "拒绝了连接，它的端口没有开放"
+			next = "请核对该节点的服务器地址和端口；节点可能已下线或更换端口，可更新订阅或切换节点。" + closed
+		case "unreachable":
+			reason = "本机网络没有到" + node + "的路由"
+			next = "请确认本机网络已连接；若该节点位于内网或 Tailscale 等虚拟网络中，请确认对应网络已接通。" + closed
+		case "reset":
+			reason = "到" + node + "的连接被重置"
+			next = "连接被对方或途中的网络设备中断，请稍后重试或切换节点。" + closed
+		default:
+			reason = "连接" + node + "超时，它的端口没有应答"
+			next = "本机到该节点的网络不通，或节点已下线；请检查本机网络以及该节点的地址和端口，或切换节点。" + closed
+		}
+		if failure.DomainServer && (failure.Cause == "unreachable" || failure.Cause == "timeout") {
+			// The core dials an address only after the name resolved, so
+			// the address it was given is the one that cannot be reached.
+			reason += "；节点域名已解析成功，但解析到的地址经本机网卡不可达"
+			next = "节点 DNS 可能返回了本机无法连通的地址，常见于服务商的网关域名需由指定 DNS 解析；可在“设置 → 网络与代理 → 加密 DNS → 节点域名解析”中改用能返回可达地址的 DoH（订阅自带节点 DNS 时以订阅为准），或向服务商确认网关地址。" + next
+		}
+	default:
+		action, cause = "与代理节点握手", ErrProxyHandshakeFailed
+		switch failure.Cause {
+		case "reality":
+			action, cause = "代理节点 REALITY 认证", errors.Join(ErrProxyHandshakeFailed, ErrRealityAuthFailed)
+			reason = "代理核心与" + node + "握手时 REALITY 认证未通过（核心日志：REALITY authentication failed），隧道未建立，检测请求没有到达目标网站"
+			next = "常见原因是" + node + "的 public-key、short-id 或 servername 与服务端不一致，或代理核心版本与服务端不兼容；" + notTheTarget + "请核对该节点的 REALITY 参数后重新导入并应用，或切换代理节点；" + closed
+		case "ech":
+			reason = node + "的 ECH（加密 Client Hello）配置不可用或被服务端拒绝，TLS 握手未完成，隧道未建立"
+			next = "常见于节点 ech-opts.config 中没有有效配置（例如 public_name 为空）或配置已过期；" + notTheTarget + "请向服务商获取有效的 ECH 配置后重新导入并应用，或在节点 YAML 中关闭 ech-opts，也可切换节点；" + closed
+		case "certificate":
+			reason = node + "的证书没有通过验证，隧道未建立"
+			next = "常见于该节点的 servername 与证书不符、使用自签证书但未设置 skip-cert-verify，或 REALITY 节点的 public-key 与服务端不一致；" + notTheTarget + "请核对节点配置后重新导入并应用，或切换节点；" + closed
+		case "not-tls":
+			reason = node + "的端口没有按 TLS 应答，隧道未建立"
+			next = "该节点的端口、协议或 tls 设置与服务端不一致；" + notTheTarget + "请核对节点配置后重新导入并应用，或切换节点；" + closed
+		case "rejected":
+			reason = node + "拒绝了认证，隧道未建立"
+			next = "该节点的密码、UUID 或用户名与服务端不一致，或订阅已到期；请更新订阅或核对后重新导入并应用，或切换节点；" + closed
+		case "timeout":
+			reason = "已向" + node + "发出握手，但没有等到应答，隧道未建立"
+			next = "Hysteria2、TUIC 等基于 UDP 的节点，请确认本机网络和该节点端口放行 UDP；未设置 client-fingerprint 的 TLS 或 gRPC 节点，可在节点 YAML 中添加 client-fingerprint: safari 或 firefox 后重新导入并应用；也可切换节点。" + closed
+		case "closed":
+			reason = node + "在握手完成前关闭了连接，隧道未建立"
+			next = "常见于该节点的协议、传输方式（如 ws 或 gRPC 的路径）、密码或 UUID 与服务端不一致，或经中转节点到不了它；请核对节点配置后重新导入并应用，或切换节点；" + closed
+		default:
+			reason = "与" + node + "的 TLS 握手失败，隧道未建立"
+			next = "请核对该节点的 servername、alpn、client-fingerprint 等 TLS 设置；" + notTheTarget + "也可切换节点；" + closed
+		}
+	}
+	if len(reported) > 0 {
+		reason += "；" + strings.Join(reported, "；")
+	}
+	if probeTimedOut {
+		// ExitProbeTransient: the live monitor may retry within its existing
+		// lease. Keep the diagnostic code and message specific to the node.
+		cause = errors.Join(cause, context.DeadlineExceeded)
+	}
+	return usererror.Coded("node."+failure.Stage+"."+failure.Cause, action, reason, next, cause)
+}
+
+func connectionInterrupted(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || usererror.ConnectionReset(err)
+}
+
+// coreInterfaceDialRefused reports whether the managed proxy core logged a
+// Windows WSAEADDRNOTAVAIL refusal for its own connection since the given time.
+func coreInterfaceDialRefused(since time.Time) bool {
+	store := diagnostics.Default()
+	if store == nil {
+		return false
+	}
+	events, err := store.EventsSince(since, "proxy")
+	if err != nil {
+		return false
+	}
+	for _, event := range events {
+		if managedproxy.InterfaceDialRefused(event.Message) {
+			return true
+		}
+	}
+	return false
+}
+
+func interfaceDialRefusedError(reported []string) error {
+	reason := "代理核心经本机网卡连接代理节点时被 Windows 拒绝（核心日志：connectex: The requested address is not valid in its context，Winsock 错误 10049）；本次检测的 TLS 连接也在收到响应前中断"
+	if len(reported) > 0 {
+		reason += "；" + strings.Join(reported, "；")
+	}
+	next := "常见原因是代理核心绑定的本机网卡在当前网络下无法发起连接，也可能是节点域名被解析为无效地址（如 0.0.0.0）。如果拨号失败来自所选节点，更换加密 DNS 端点、开启“TLS ClientHello 分段传输兼容模式”或修改 client-fingerprint 都不会有帮助。可在“诊断”中重启 Cage 核心，或重新连接当前网络、改用有线网络后重试；仍失败时请导出诊断包反馈；外网保持关闭。"
+	return usererror.Coded("node."+managedproxy.DialStageBind+".address-unavailable", "本机网卡连接代理节点", reason, next, ErrInterfaceDialRefused)
 }
 
 // proxyReaches reports whether one GET to endpoint returned HTTP 204 through
@@ -536,14 +801,24 @@ func (g *EgressGate) serveDiagnostic(parent context.Context, conn net.Conn, faul
 // addresses, or credentials.
 func diagnosticProbeReason(err error) string {
 	switch {
+	case errors.Is(err, ErrRealityAuthFailed):
+		return "reality_auth"
+	case errors.Is(err, ErrProxyBindFailed):
+		return "proxy_bind"
+	case errors.Is(err, ErrProxyResolveFailed):
+		return "proxy_resolve"
+	case errors.Is(err, ErrProxyHandshakeFailed):
+		return "proxy_handshake"
+	case errors.Is(err, ErrInterfaceDialRefused):
+		return "interface_dial"
 	case errors.Is(err, ErrTLSHandshakeFailed) && errors.Is(err, ErrExitProbeTimeout):
 		return "tls_timeout"
 	case errors.Is(err, ErrTLSHandshakeFailed):
 		return "tls_handshake"
-	case errors.Is(err, ErrExitProbeTimeout), errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
 	case errors.Is(err, ErrProxyConnectFailed):
 		return "proxy_connect"
+	case errors.Is(err, ErrExitProbeTimeout), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
 	default:
 		return "probe_failed"
 	}

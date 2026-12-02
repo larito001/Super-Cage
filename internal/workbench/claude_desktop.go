@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 type claudeDesktopState struct {
@@ -89,30 +89,8 @@ func (s *Server) claudeDesktopAction(w http.ResponseWriter, r *http.Request) {
 			if !allowed {
 				return errors.New("工作台正在退出，请稍后重试安装")
 			}
-			monitorContext, stopMonitor := context.WithCancel(s.operationContext())
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				ticker := time.NewTicker(10 * time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-monitorContext.Done():
-						return
-					case <-ticker.C:
-						s.monitorSafety()
-					}
-				}
-			}()
-			defer func() {
-				stopMonitor()
-				s.mu.Lock()
-				if s.monitorCancel != nil {
-					s.monitorCancel()
-				}
-				s.mu.Unlock()
-				<-done
-			}()
+			stopMonitor := s.keepNetworkAliveDuringInstall(s.operationContext())
+			defer stopMonitor()
 			s.setMessage("正在下载并安装 Claude Desktop，可在操作详情查看进度…")
 			s.mu.Lock()
 			tls12Compat := s.preferences.InstallTLS12Compat
@@ -170,7 +148,7 @@ func (s *Server) startClaudeDesktop() error {
 		return err
 	}
 	s.syncHostToolsConfigNow(s.operationContext())
-	ctx, cancel := context.WithTimeout(s.operationContext(), 55*time.Second)
+	ctx, cancel := context.WithTimeout(s.operationContext(), cage.ClaudeDesktopOpenTimeout)
 	defer cancel()
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "/usr/local/bin/cage-claude-start")
 	cmd.Stdin = bytes.NewReader(key)

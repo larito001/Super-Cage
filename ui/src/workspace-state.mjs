@@ -62,6 +62,12 @@ export function togglePinnedProject(pinnedProjects = [], path) {
     : [...current, path];
 }
 
+// /projects/save already connects every folder; opening after a sidebar edit
+// would only switch the active project away from the user's current work.
+export function projectSaveOpens(mode, editing) {
+  return !(mode === "edit" && editing);
+}
+
 export function rememberClientProjectName(share) {
   if (!clientMount.test(share.guest_path)) return;
   try { sessionStorage.setItem(share.guest_path, folderName(share.path)); }
@@ -83,9 +89,11 @@ export function projectName(path, groups = [], fallback = "新项目") {
 }
 
 export function tabName(tab, saved, project, localize = value => value) {
+  const title = tab.terminalKind === "claude-login" && tab.title === "Claude 账号登录"
+    ? localize("Claude 账号登录") : tab.title;
   const name = saved[tab.id]?.title || (tab.kind === "editor"
     ? `${localize("文件")} · ${tab.workspace ? localize(projectName(tab.workspace)) : project}`
-    : tab.title) || localize("新标签页");
+    : title) || localize("新标签页");
   return tab.incognito ? `${localize("无痕")} · ${name}` : name;
 }
 

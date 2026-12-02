@@ -258,7 +258,9 @@ static Command *backend_arguments(const char *const *args, guint seconds, Backen
 }
 static void backend(const char *action, const char *option, BackendCallback callback, gpointer data) {
     const char *args[] = {app.backend, action, "--json", option, NULL};
-    backend_arguments(args, 180, callback, data);
+    gboolean completing_update = strcmp(action, "desktop") == 0 && g_strcmp0(option, "--complete-update") == 0;
+    /* Allow the seven-minute Go stop-job deadline plus backend handoff and startup. */
+    backend_arguments(args, completing_update ? 9 * 60 : 180, callback, data);
 }
 static void script(const char *code) {
     if (app.web && app.port && valid_workbench(webkit_web_view_get_uri(app.web), app.port, FALSE))
@@ -1101,7 +1103,8 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
     } else if (!strcmp(name, "appReference")) {
         const char *kind = text_member(request, "kind");
         const char *uri = !strcmp(kind, "source") ? "https://github.com/larito001/Super-Cage/commits/supercage"
-            : !strcmp(kind, "releases") ? "https://github.com/larito001/Super-Cage/releases" : NULL;
+            : !strcmp(kind, "releases") ? "https://github.com/larito001/Super-Cage/releases"
+            : !strcmp(kind, "proxy-migration") ? "https://github.com/larito001/Super-Cage/blob/supercage/docs/guide/network.md#%E4%BB%8E%E6%9C%AC%E6%9C%BA%E4%BB%A3%E7%90%86%E8%BD%AF%E4%BB%B6%E5%AF%BC%E5%85%A5" : NULL;
         if (!uri) reply_error(reply, "未知的项目页面");
         else {
             GError *error = NULL;
@@ -1359,7 +1362,7 @@ static gboolean bridge_received(WebKitUserContentManager *manager, JSCValue *val
         else notification_send(reply, context, title, body, terminal_id, connection_id,
             !sound || !JSON_NODE_HOLDS_VALUE(sound) || json_node_get_value_type(sound) != G_TYPE_BOOLEAN || json_node_get_boolean(sound));
     } else if (!strcmp(name, "refreshLanguage")) {
-        const char *args[] = {"interface-language", "--json", NULL};
+        const char *args[] = {app.backend, "interface-language", "--json", NULL};
         backend_arguments_limited(args, 4, 64 * 1024, language_refreshed, pending_reply(reply, context));
     } else if (!strcmp(name, "refreshSession")) {
         backend("desktop", app.needs_update ? "--existing" : NULL, session_refreshed, pending_reply(reply, context));
@@ -1671,6 +1674,9 @@ static void update_menu(void) {
 }
 static void create_window(void) {
     app.window = gtk_application_window_new(app.application);
+    /* The layout owns its menu bar. Global menu modules may publish it back
+     * to GtkApplication; rendering that model again recurses on Wayland. */
+    gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(app.window), FALSE);
     gtk_window_set_title(GTK_WINDOW(app.window), "SuperCage");
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 850);
     gtk_widget_set_size_request(app.window, 820, 580);

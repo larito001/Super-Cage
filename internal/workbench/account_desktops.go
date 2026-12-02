@@ -11,22 +11,26 @@ import (
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
 )
 
 //go:embed linux-account-desktop.sh
 var linuxAccountDesktop string
 
 type desktopEntry struct {
-	Provider   string `json:"provider,omitempty"`
-	Generation int    `json:"generation,omitempty"`
-	AccountID  string `json:"account_id,omitempty"`
-	ID         string `json:"id"`
-	Number     uint32 `json:"number"`
-	Label      string `json:"label"`
-	Running    bool   `json:"running"`
-	Dedicated  bool   `json:"dedicated"`
+	Provider       string `json:"provider,omitempty"`
+	Generation     int    `json:"generation,omitempty"`
+	AccountID      string `json:"account_id,omitempty"`
+	ID             string `json:"id"`
+	Number         uint32 `json:"number"`
+	Label          string `json:"label"`
+	Running        bool   `json:"running"`
+	Dedicated      bool   `json:"dedicated"`
+	BrowserProfile bool   `json:"browser_profile,omitempty"`
+	AccountBound   bool   `json:"account_bound,omitempty"`
+	ProxyNodeID    string `json:"proxy_node_id,omitempty"`
+	BrowserOnly    bool   `json:"browser_only,omitempty"`
 }
 
 func (s *Server) accountDesktopsSupported() bool {
@@ -35,7 +39,8 @@ func (s *Server) accountDesktopsSupported() bool {
 
 func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 	id, action := r.PathValue("id"), r.PathValue("action")
-	if !validClaudeID(id) || !(r.Method == "GET" && (action == "vnc" || action == "vnc-credentials" || action == "clipboard" || action == "input") || r.Method == "POST" && (action == "start" || action == "stop" || action == "resize")) {
+	browser := action == "browser" || action == "browser-ip" || action == "browser-claude"
+	if !validClaudeID(id) || !(r.Method == "GET" && (action == "vnc" || action == "vnc-credentials" || action == "clipboard" || action == "input") || r.Method == "POST" && (action == "start" || action == "stop" || action == "resize" || browser)) {
 		http.NotFound(w, r)
 		return
 	}
@@ -178,7 +183,17 @@ func (s *Server) accountDesktop(w http.ResponseWriter, r *http.Request) {
 		if selected == nil && current.PendingDesktop != id {
 			return errors.New("Desktop 归属已变化，请刷新列表")
 		}
-		return s.changeAccountDesktop(s.operationContext(), id, owner, action)
+		ctx := s.operationContext()
+		if browser {
+			page := ""
+			if action == "browser-ip" {
+				page = accountBrowserIPPage
+			} else if action == "browser-claude" {
+				page = accountBrowserClaudePage
+			}
+			return s.openAccountBrowserPage(ctx, owner, page)
+		}
+		return s.changeAccountDesktop(ctx, id, owner, action)
 	})
 }
 
@@ -230,8 +245,9 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	if action == "delete" {
 		scope = "delete"
 	}
+	starting := action == "start" || action == "browser"
 	var key []byte
-	if action == "start" {
+	if starting {
 		scope = "shared"
 		if account.DesktopDedicatedNetwork {
 			scope = "dedicated"
@@ -240,6 +256,11 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			if err = s.ensureAccountNetwork(parent, account.ID, account.ProxyNodeID); err != nil {
 				return err
 			}
+			if account.BrowserProfile {
+				if err = s.checkAccountBrowserNode(parent, account.ProxyNodeID); err != nil {
+					return err
+				}
+			}
 			scope = "node-" + account.ID
 		}
 		key, err = s.account.desktopKey()
@@ -247,11 +268,14 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			return err
 		}
 		defer clear(key)
-		provision := cage.DesktopFileSupportScript()
+		support := cage.DesktopFileSupportScript()
 		if provider != "claude" {
-			provision = cage.ClaudeDesktopProvisionScript()
+			support = cage.ClaudeDesktopProvisionScript()
 		}
-		if err = s.runDesktopScript("set -euo pipefail\n"+provision, 25*time.Second); err != nil {
+		if account.BrowserProfile {
+			support += cage.AccountBrowserSupportScript()
+		}
+		if err = s.runDesktopScript("set -euo pipefail\n"+support, 25*time.Second); err != nil {
 			return err
 		}
 	}
@@ -259,7 +283,7 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	if code == "" {
 		code = "default"
 	}
-	if action == "start" && validClaudeID(instance) && s.hostToolsServing() {
+	if starting && action != "browser" && validClaudeID(instance) && s.hostToolsServing() {
 		prep := fmt.Sprintf("umask 077\nmkdir -p \"$HOME/.local/share/desktop-profiles/%s/data\"\nprintf '%%s\\n' %s > \"$HOME/.local/share/desktop-profiles/%s/provider\"", instance, shellescape.Quote(provider), instance)
 		switch provider {
 		case "claude":
@@ -278,7 +302,7 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 	ctx, cancel := context.WithTimeout(parent, 100*time.Second)
 	defer cancel()
 	envPrefix := ""
-	if action == "start" && account.ProxyNodeID != "" {
+	if starting && account.ProxyNodeID != "" {
 		tz, lang := s.accountRegionOverrides(account.ProxyNodeID)
 		if tz != "" {
 			envPrefix += "CAGE_ACCOUNT_TZ=" + shellescape.Quote(tz) + " "
@@ -287,10 +311,11 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			envPrefix += "CAGE_ACCOUNT_LANGUAGE=" + shellescape.Quote(lang) + " "
 		}
 	}
-	command := fmt.Sprintf("exec env %s/bin/bash -c %s -- %s %s %s", envPrefix, shellescape.Quote(linuxAccountDesktop), instance, code, scope)
-	if provider != "claude" {
-		command += " " + shellescape.Quote(provider)
+	profile := "legacy"
+	if account.BrowserProfile {
+		profile = "persistent"
 	}
+	command := fmt.Sprintf("exec env %s/bin/bash -c %s -- %s %s %s %s %s %s", envPrefix, shellescape.Quote(linuxAccountDesktop), instance, code, scope, profile, action, shellescape.Quote(provider))
 	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", command)
 	cmd.Stdin = bytes.NewReader(key)
 	output, err := cmd.CombinedOutput()
@@ -303,6 +328,9 @@ func (s *Server) changeAccountDesktop(parent context.Context, instance string, a
 			desktopName = spec.Desktop.Name
 		}
 		msg := fmt.Sprintf("Desktop 操作失败，请确认已安装 %s 并检查客机服务", desktopName)
+		if action == "browser" {
+			msg = "账号浏览器未能打开，请检查 Chromium 和账号出口。"
+		}
 		if bytes.Contains(output, []byte("专属网络尚未就绪")) {
 			msg = "此账号的专属网络尚未就绪"
 		}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, CircleAlert, Clock, Copy, Download, FileCode2, Folder, FolderOpen, Globe2,
-  Keyboard, LoaderCircle, Monitor, PanelLeft, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
+  Keyboard, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, RotateCcw, Search, Settings, ShieldCheck, SquareTerminal, Store, Trash2, TriangleAlert, Wrench,
 } from "lucide-react";
 import { api, writeClipboard } from "./api";
 import { getClientContext, isRemoteClient, runtimeURL } from "./client-context.mjs";
@@ -19,8 +19,21 @@ const permissions = {
   input: { title: "控制键盘和鼠标", text: "模拟键盘输入和鼠标操作。", icon: Keyboard },
   network: { title: "访问网络", text: "从这台电脑连接网络上的服务。", icon: Globe2 },
 };
-const builtIn = { commands: { title: "主机命令执行（环境外）", description: "让隔离环境内的 AI 在环境外的主机上执行命令，以运行服务的主机用户权限访问文件、程序和网络。项目文件夹只限定启动目录，不限制文件访问范围；支持后台任务。" } };
-const toolNotes = { run_command: "在主机执行命令；项目目录只是启动位置，不是文件访问边界", command_job: "查询主机后台命令的状态和输出，或停止该命令" };
+const builtIn = {
+  commands: {
+    title: "主机模式",
+    description: "开启后允许 AI 助手无挂载读写本机任意文件、运行本机命令与软件（如 Codex、QQ 等），并将终端命令默认路由到本机；停用后恢复纯环境隔离。",
+  },
+};
+const toolNotes = {
+  run_command: "在本机任意目录运行命令、启动软件或与其他本机 Agent 协作（支持标准输入与后台任务）",
+  command_job: "读取、等待或停止后台运行的本机命令",
+  read_local_file: "无需挂载项目，直接读取本机任意文本文件",
+  write_local_file: "无需挂载项目，在本机创建、覆盖或追加文本文件",
+  edit_local_file: "无需挂载项目，精确替换本机文件中的文本",
+  list_local_dir: "列出本机任意目录中的文件与子目录",
+  search_local_files: "按文件名或内容在本机任意目录中搜索文件",
+};
 const knownIcons = { commands: SquareTerminal, clock: Clock };
 const sources = { builtin: "内置", default: "默认预装", local: "手动安装", catalog: "随应用附带", market: "插件市场" };
 const runtimeNames = { uv: "uv", uvx: "uv", npx: "Node.js (npx)", node: "Node.js", python3: "Python 3", python: "Python", powershell: "PowerShell" };
@@ -147,12 +160,20 @@ const size = bytes => !bytes ? "" : bytes < 1024 * 1024 ? `${Math.max(1, Math.ro
 // and reads the plugin market once when first shown.
 export function useHostPlugins(active) {
   const windowVisible = useWindowVisibility();
-  const [view, setView] = useState(null), [error, setError] = useState(""), [busy, setBusy] = useState("");
+  const [view, setView] = useState(null), [loadError, setLoadError] = useState(""), [actionError, setActionError] = useState(""), [busy, setBusy] = useState("");
   const [market, setMarket] = useState({ loading: false, loaded: false });
   const [drafts, setDrafts] = useState({ loading: false, loaded: false, ready: false, items: [], error: "" });
   const [syncStatus, setSyncStatus] = useState(null);
   const [bridgeStatus, setBridgeStatus] = useState(null);
-  const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), draftsRevision = useRef(0);
+  const mounted = useRef(true), revision = useRef(0), marketRevision = useRef(0), draftsRevision = useRef(0), busyRef = useRef("");
+  const beginBusy = useCallback((key) => {
+    busyRef.current = key;
+    setBusy(key);
+  }, []);
+  const endBusy = useCallback(() => {
+    busyRef.current = "";
+    if (mounted.current) setBusy("");
+  }, []);
   const refreshRemoteExtras = useCallback(async () => {
     if (!isRemoteClient()) {
       setSyncStatus(null);
@@ -175,9 +196,9 @@ export function useHostPlugins(active) {
       const value = await api("/host-tools");
       if (mounted.current && current === revision.current) {
         setView(previous => (sameState(previous, value) ? previous : value));
-        setError("");
+        setLoadError("");
       }
-    } catch (e) { if (mounted.current && current === revision.current) setError(e.message); }
+    } catch (e) { if (mounted.current && current === revision.current) setLoadError(e.message); }
     await refreshRemoteExtras();
   }, [refreshRemoteExtras]);
   const loadMarket = useCallback(async (fresh = false) => {
@@ -213,72 +234,82 @@ export function useHostPlugins(active) {
   // in the main sidebar; the market is read once the plugin views are shown.
   const browsing = active === true;
   useEffect(() => {
+    if (!browsing) setActionError("");
+  }, [browsing]);
+  useEffect(() => {
     if (!active || !windowVisible) return;
     void refresh();
     if (browsing) void loadDrafts();
     const timer = setInterval(() => {
-      if (!busy) {
+      if (!busyRef.current) {
         void refresh();
         if (browsing) void loadDrafts();
       }
     }, browsing ? 5000 : 30000);
     return () => { revision.current++; clearInterval(timer); };
-  }, [active, browsing, busy, refresh, loadDrafts, windowVisible]);
+  }, [active, browsing, refresh, loadDrafts, windowVisible]);
   useEffect(() => { if (browsing && !market.loaded && !market.loading) void loadMarket(); }, [browsing, market.loaded, market.loading, loadMarket]);
   // change sends one request; key names what is in progress, for the buttons.
   const change = useCallback(async (body, key = "change") => {
-    setBusy(key); setError(""); revision.current++;
+    beginBusy(key); setActionError(""); revision.current++;
     try {
       const value = await api("/host-tools", body);
-      if (mounted.current) setView(value);
+      if (mounted.current) {
+        setView(value);
+        setLoadError("");
+      }
       if (body.install || body.remove || body.restore_default) void loadMarket();
       return true;
-    } catch (e) { if (mounted.current) setError(e.message); return false; }
-    finally { if (mounted.current) setBusy(""); }
-  }, [loadMarket]);
+    } catch (e) { if (mounted.current) setActionError(e.message); return false; }
+    finally { endBusy(); }
+  }, [beginBusy, endBusy, loadMarket]);
   const readDraftFile = useCallback(async (id, relPath) => {
     return api(`/host-tools/drafts/file?id=${encodeURIComponent(id)}&path=${encodeURIComponent(relPath)}`);
   }, []);
   const installDraft = useCallback(async (body) => {
-    setBusy(`draft-install:${body.id}`); setError(""); revision.current++;
+    beginBusy(`draft-install:${body.id}`); setActionError(""); revision.current++;
     try {
       const value = await api("/host-tools/drafts/install", body);
-      if (mounted.current) setView(value);
+      if (mounted.current) {
+        setView(value);
+        setLoadError("");
+      }
       void loadDrafts();
       void loadMarket();
       return true;
-    } catch (e) { if (mounted.current) setError(e.message); return false; }
-    finally { if (mounted.current) setBusy(""); }
-  }, [loadDrafts, loadMarket]);
+    } catch (e) { if (mounted.current) setActionError(e.message); return false; }
+    finally { endBusy(); }
+  }, [beginBusy, endBusy, loadDrafts, loadMarket]);
   const discardDraft = useCallback(async (id) => {
-    setBusy(`draft-discard:${id}`); setError("");
+    beginBusy(`draft-discard:${id}`); setActionError("");
     try {
       await api("/host-tools/drafts/discard", { id });
       void loadDrafts();
       return true;
-    } catch (e) { if (mounted.current) setError(e.message); return false; }
-    finally { if (mounted.current) setBusy(""); }
-  }, [loadDrafts]);
+    } catch (e) { if (mounted.current) setActionError(e.message); return false; }
+    finally { endBusy(); }
+  }, [beginBusy, endBusy, loadDrafts]);
   const triggerSync = useCallback(async () => {
-    setBusy("sync"); setError("");
+    beginBusy("sync"); setActionError("");
     try {
       const value = await api("/client/plugins/sync", {});
       if (mounted.current) setSyncStatus(value);
       setTimeout(() => { if (mounted.current) void refresh(); }, 800);
       return true;
-    } catch (e) { if (mounted.current) setError(e.message); return false; }
-    finally { if (mounted.current) setBusy(""); }
-  }, [refresh]);
+    } catch (e) { if (mounted.current) setActionError(e.message); return false; }
+    finally { endBusy(); }
+  }, [beginBusy, endBusy, refresh]);
   const toggleBridge = useCallback(async (plugin, shared) => {
-    setBusy(`bridge:${plugin}`); setError("");
+    beginBusy(`bridge:${plugin}`); setActionError("");
     try {
       const value = await api("/client/plugins/bridge", { plugin, shared });
       if (mounted.current) setBridgeStatus(value);
       void refresh();
       return true;
-    } catch (e) { if (mounted.current) setError(e.message); return false; }
-    finally { if (mounted.current) setBusy(""); }
-  }, [refresh]);
+    } catch (e) { if (mounted.current) setActionError(e.message); return false; }
+    finally { endBusy(); }
+  }, [beginBusy, endBusy, refresh]);
+  const error = actionError || loadError;
   return { view, error, busy, change, market, loadMarket, drafts, loadDrafts, readDraftFile, installDraft, discardDraft, syncStatus, bridgeStatus, triggerSync, toggleBridge };
 }
 
@@ -421,11 +452,42 @@ function PluginPageIcon({ src }) {
   return <img className="plugin-page-icon" src={src} alt="" draggable="false" onError={() => setFailed(true)} />;
 }
 
-export function PluginPagesNav({ pages, selected, floatingOpen = [], onOpen }) {
+export function PluginPagesNav({ pages, selected, floatingOpen = [], desktopRunning = {}, disabled = false, onOpen, onDesktopStop }) {
   const tr = useTranslation();
   return pages.map(page => {
     const isSelected = !page.floating && selected === page.key;
     const isFloatingOpen = page.floating && floatingOpen.includes(page.key);
+    if (page.kind === "desktop-app") {
+      const isRunning = Boolean(desktopRunning[page.key]);
+      return (
+        <div key={page.key} className={`account-desktop-row ${isSelected ? "active" : ""}`}>
+          <button
+            className="sidebar-link"
+            aria-current={isSelected ? "page" : undefined}
+            onClick={() => onOpen(page)}
+            aria-label={tr("打开 {0}", (page.title))}
+          >
+            <PluginPageIcon key={page.icon} src={page.icon} />
+            {page.title}
+            {isRunning ? <span className="account-desktop-status" aria-hidden="true">●</span> : null}
+          </button>
+          {isRunning && onDesktopStop && (
+            <div className="terminal-row-actions" role="group" aria-label={tr("{0} 的操作", page.title)}>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label={tr("关闭应用")}
+                title={tr("关闭应用")}
+                disabled={disabled}
+                onClick={(event) => onDesktopStop(page, event.currentTarget)}
+              >
+                <Power size={14} />
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
     return (
       <button key={page.key} className={`sidebar-link ${isSelected ? "selected" : ""}`}
         aria-current={isSelected ? "page" : undefined}
@@ -466,7 +528,7 @@ function SidebarSection({ title, count, open, onToggle, action, children }) {
 function PluginRow({ entry, view, selected, busy, onSelect, onInstall }) {
   const tr = useTranslation();
   const info = entryInfo(entry, view);
-  const action = !entry.plugin ? info.item.supported && "安装" : entry.offer && "更新";
+  const action = !entry.plugin ? info.item.supported && "安装" : entry.offer?.supported && "更新";
   const installing = busy === `install:${entry.name}`;
   const enabledModels = entry.plugin && entry.plugin.enabled !== false && pluginOffersModelTools(entry.plugin)
     ? HOST_TOOL_PROVIDERS.filter(item => pluginProvidersMap(entry.plugin)[item.id])
@@ -489,7 +551,7 @@ function PluginRow({ entry, view, selected, busy, onSelect, onInstall }) {
         </span>
       </button>
       {action && <button type="button" className="plugin-row-action" disabled={Boolean(busy)} onClick={onInstall}>
-        {installing ? <LoaderCircle size={12} className="spin" /> : null}{installing ? tr("正在安装") : action}
+        {installing ? <LoaderCircle size={12} className="spin" /> : null}{installing ? (entry.plugin ? tr("正在更新") : tr("正在安装")) : tr(action)}
       </button>}
     </div>
   );
@@ -523,7 +585,7 @@ export function HostPluginsSidebar({ visible, model, page, onPage, onBack, onCon
   const [open, setOpen] = useState(true);
   const { installed, available } = useMemo(() => pluginEntries(model), [model]);
   const shown = installed.filter(entry => matches(entry, query));
-  const updates = installed.filter(entry => entry.offer).length;
+  const updates = installed.filter(entry => entry.offer?.supported).length;
   const installable = available.filter(entry => entry.offer.supported).length;
   const draftCount = drafts?.items?.length || 0;
   const inMarket = page?.kind === "market" || page?.kind === "plugin" && !installed.some(entry => entry.name === page.name);
@@ -714,44 +776,45 @@ function CopyField({ value, label }) {
 
 // Grants shows whether the plugin's tools are asked about on each call or
 // allowed for good. The same grant covers calls from Claude and from the
-// plugin's own pages. Commands are allowed per open project, in the
-// confirmation window or here; Windows's window offers only allow and deny.
+// plugin's own pages. The built-in commands plugin (Host Mode) grants
+// computer-wide commands and local file access, while keeping any legacy
+// per-project grants visible so they can still be revoked.
 function Grants({ model, plugin, onConfirm }) {
   const tr = useTranslation();
   const { busy, change } = model;
-  const [choice, setChoice] = useState("");
   const key = `always:${plugin.name}`;
   if (plugin.built_in && plugin.name === "commands") {
+    const always = Boolean(plugin.always);
     const projects = plugin.always_projects || [];
-    const open = (model.view?.folders || []).filter(folder => !projects.includes(folder));
-    const project = open.includes(choice) ? choice : open[0] || "";
-    const revoke = async project => {
-      if (!project && !await onConfirm({ title: tr("撤销全部项目的授权？"), body: tr("之后在任何项目中运行命令都会重新询问。"), confirm: tr("全部撤销") })) return;
-      await change({ plugin: plugin.name, always: false, ...(project ? { project } : {}) }, key);
+    const setComputerAlways = async next => {
+      if (next && !await onConfirm({
+        title: tr("在本机始终允许主机模式？"),
+        confirm: tr("始终允许"),
+        body: tr("之后 AI 助手在这台电脑上运行命令、启动软件或读写文件时不再逐次弹窗询问。操作以你的系统账户权限运行（默认保护 SuperCage 自身配置目录），可以随时在这里撤销。"),
+      })) return;
+      await change({ plugin: plugin.name, always: next }, key);
     };
-    const allow = async () => {
-      if (!project || !await onConfirm({ title: tr("始终允许从这个项目启动主机命令？"), confirm: tr("始终允许"),
-        body: translate("之后从 {0} 启动主机命令时不再询问。命令以运行服务的主机用户权限执行，仍可访问该用户有权访问的其他目录、程序和网络；此授权不提供项目隔离，可随时撤销。", project) })) return;
-      await change({ plugin: plugin.name, always: true, project }, key);
+    const revokeProject = async project => {
+      await change({ plugin: plugin.name, always: false, project }, key);
     };
     return (
       <section className="plugin-grants" aria-label={tr("授权")}>
         <div className="plugin-grants-head">
-          <div><strong>{tr("授权")}</strong><p>{tr("“始终允许”按命令的启动项目记住授权，之后从该项目启动命令不再询问。它不限制命令只能访问该项目的文件。")}</p></div>
-          {projects.length > 1 && <button type="button" disabled={Boolean(busy)} onClick={() => revoke("")}>{tr("全部撤销")}</button>}
+          <div>
+            <strong>{tr("授权")}</strong>
+            <p>{always ? tr("AI 助手在本机运行命令、调用软件和读写文件时不再询问，可随时切回每次询问。") : tr("每次在本机运行命令或读写文件前弹窗确认；开启「始终允许」后与本机原生使用体验一致。")}</p>
+          </div>
+          <div className="plugin-segmented" role="radiogroup" aria-label={tr("调用工具时")}>
+            <button type="button" role="radio" aria-checked={!always} disabled={Boolean(busy)} onClick={() => always && setComputerAlways(false)}>{tr("每次询问")}</button>
+            <button type="button" role="radio" aria-checked={always} disabled={Boolean(busy)} onClick={() => !always && setComputerAlways(true)}>{tr("始终允许")}</button>
+          </div>
         </div>
-        {open.length > 0 && <div className="plugin-grant-add">
-          <select value={project} disabled={Boolean(busy)} onChange={event => setChoice(event.target.value)} aria-label={tr("选择项目")}>
-            {open.map(folder => <option key={folder} value={folder}>{folder}</option>)}
-          </select>
-          <button type="button" disabled={Boolean(busy)} onClick={allow}>{tr("始终允许")}</button>
-        </div>}
-        {projects.length ? <ul className="plugin-grant-projects">
+        {!always && projects.length > 0 && <ul className="plugin-grant-projects">
           {projects.map(project => <li key={project}>
             <Folder size={15} aria-hidden="true" /><code title={project}>{project}</code>
-            <button type="button" disabled={Boolean(busy)} onClick={() => revoke(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
+            <button type="button" disabled={Boolean(busy)} onClick={() => revokeProject(project)} aria-label={tr("撤销 {0} 的授权", (project))}>{tr("撤销")}</button>
           </li>)}
-        </ul> : <p className="plugin-grants-empty">{tr("还没有始终允许的项目，每次运行命令都会询问。")}</p>}
+        </ul>}
       </section>
     );
   }
@@ -789,13 +852,31 @@ function Grants({ model, plugin, onConfirm }) {
 // PluginSettings is the form for the values a plugin asks the user for. The
 // app never sends a secret back: one that is set shows as such and can only
 // be replaced or cleared.
-function PluginSettings({ model, plugin, listing = null, onConfirm }) {
+function PluginSettings({ model, plugin, listing = null, onConfirm, hidden = false }) {
   const tr = useTranslation();
   const language = activeInterfaceLanguage();
   const { busy, change } = model;
   const settings = plugin.settings || [];
   const [values, setValues] = useState(() => Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])));
   const [secrets, setSecrets] = useState({}), [cleared, setCleared] = useState([]), [failed, setFailed] = useState(false);
+  const serverValuesRef = useRef(Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""])));
+  useEffect(() => {
+    const prevServer = serverValuesRef.current;
+    const nextServer = Object.fromEntries(settings.filter(item => item.type !== "secret").map(item => [item.id, item.value || ""]));
+    serverValuesRef.current = nextServer;
+    setValues(current => {
+      let changed = false;
+      const merged = { ...current };
+      for (const [id, nextVal] of Object.entries(nextServer)) {
+        // Only adopt refreshed server values for fields the user has not edited locally.
+        if ((current[id] || "") === (prevServer[id] || "") && (current[id] || "") !== nextVal) {
+          merged[id] = nextVal;
+          changed = true;
+        }
+      }
+      return changed ? merged : current;
+    });
+  }, [settings]);
   const key = `settings:${plugin.name}`, guest = plugin.kind === "guest";
   const dirty = settings.some(item => item.type !== "secret" && (values[item.id] || "") !== (item.value || ""))
     || Object.values(secrets).some(Boolean) || cleared.length > 0;
@@ -816,7 +897,7 @@ function PluginSettings({ model, plugin, listing = null, onConfirm }) {
   };
   const set = (id, value) => setValues(previous => ({ ...previous, [id]: value }));
   return (
-    <form className="plugin-settings" onSubmit={save} aria-label={tr("设置")}>
+    <form className="plugin-config-form" hidden={hidden} onSubmit={save} aria-label={tr("设置")}>
       <p className="plugin-page-lead">{guest
         ? tr("这些值以环境变量交给插件在 SuperCage 环境中的程序，保存后插件会重新启动。密钥用你的 SuperCage 账户加密保存，之后不再显示；交给环境内的插件前需要你确认风险。")
         : tr("这些值以环境变量交给插件在这台电脑上的程序，保存后插件会重新启动。密钥用你的 SuperCage 账户加密保存，之后不再显示；SuperCage 锁定时，用到密钥的插件会停止，解锁后自动恢复。")}</p>
@@ -932,8 +1013,8 @@ function Detail({ model, name, onConfirm, onPage }) {
             {!plugin && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} onClick={() => installPlugin(model, entry, onConfirm)}>
               {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在安装…") : tr("安装")}
             </button>}
-            {plugin && offer && <button type="button" className="primary" disabled={Boolean(busy)} onClick={() => installPlugin(model, entry, onConfirm)}>
-              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{installing ? tr("正在更新…") : tr("更新到 {0}", (offer.version))}
+            {plugin && offer && <button type="button" className="primary" disabled={Boolean(busy) || !offer.supported} onClick={() => installPlugin(model, entry, onConfirm)}>
+              {installing ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{!offer.supported ? unsupportedLabel(offer) : installing ? tr("正在更新…") : tr("更新到 {0}", (offer.version))}
             </button>}
             {plugin && !offer && plugin.default_update && <button type="button" className="primary" disabled={Boolean(busy)} onClick={updateDefault}>
               {busy === `restore:${name}` ? <LoaderCircle size={15} className="spin" /> : <Download size={15} />}{busy === `restore:${name}` ? tr("正在更新…") : tr("更新到 {0}", plugin.default_update)}
@@ -950,8 +1031,8 @@ function Detail({ model, name, onConfirm, onPage }) {
         </div>
       </header>
       {plugin && !on && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
-        <strong>{plugin.built_in && name === "commands" ? tr("主机命令执行已停用") : tr("插件已停用")}</strong>
-        <p>{plugin.built_in && name === "commands" ? tr("AI 助手将不能在这台电脑上运行命令。打开上方开关即可恢复。") : tr("插件不会运行，AI 助手也看不到它提供的工具。打开上方开关即可恢复。")}</p>
+        <strong>{plugin.built_in && name === "commands" ? tr("主机模式已停用") : tr("插件已停用")}</strong>
+        <p>{plugin.built_in && name === "commands" ? tr("当前仅在隔离环境内运行，AI 助手无法访问本机文件与软件。打开上方开关即可切回主机模式。") : tr("插件不会运行，AI 助手也看不到它提供的工具。打开上方开关即可恢复。")}</p>
       </div></div>}
       {plugin && on && plugin.needs_settings && <div className="plugin-banner" role="status"><CircleAlert size={17} /><div>
         <strong>{tr("插件需要配置")}</strong>
@@ -961,7 +1042,7 @@ function Detail({ model, name, onConfirm, onPage }) {
         <strong>{plugin.missing_program ? tr("需要本机安装 {0}", plugin.missing_program) : tr("插件无法加载")}</strong>
         <p>{plugin.missing_program ? missingProgramGuide(plugin.missing_program) : plugin.problem}</p>
       </div></div>}
-      {!plugin && offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{tr("暂时无法安装")}</strong><p>{offer.problem}</p></div></div>}
+      {offer?.problem && <div className="plugin-banner problem" role="status"><TriangleAlert size={17} /><div><strong>{plugin ? tr("暂时无法更新") : tr("暂时无法安装")}</strong><p>{offer.problem}</p></div></div>}
       {plugin && pluginOffersModelTools(plugin) && (
         <section className="plugin-model-card" aria-label={tr("按模型启用")}>
           <div className="plugin-model-head">
@@ -1004,7 +1085,10 @@ function Detail({ model, name, onConfirm, onPage }) {
       </nav>
       <div className="plugin-page-body">
         <div className="plugin-page-main" role="tabpanel">
-          {tab === "settings" && plugin?.settings?.length ? <PluginSettings key={JSON.stringify(plugin.settings)} model={model} plugin={plugin} listing={listing} onConfirm={onConfirm} />
+          {plugin?.settings?.length > 0 && (
+            <PluginSettings key={plugin.name} model={model} plugin={plugin} listing={listing} onConfirm={onConfirm} hidden={tab !== "settings"} />
+          )}
+          {tab === "settings" && plugin?.settings?.length ? null
           : tab === "contributions" && added.length ? <>
             <p className="plugin-page-lead">{tr("除了提供给 AI 助手的工具，插件还会在应用中添加这些内容。")}</p>
             <ul className="plugin-permission-list">

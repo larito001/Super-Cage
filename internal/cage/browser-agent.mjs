@@ -641,6 +641,7 @@ async function browserSettings(section = "general") {
 }
 async function editor(workspace = config.workspace, reload = false) {
   if (typeof workspace !== "string" || !workspace.startsWith("/")) throw new Error("Invalid workspace");
+  if (!existsSync("/usr/bin/code-server")) throw new Error("Editor is not installed");
   const editorURL = `http://127.0.0.1:18080/?folder=${encodeURIComponent(workspace)}`;
   const existing = [...targets.values()].find((t) =>
     t.url === editorURL,
@@ -654,7 +655,8 @@ async function editor(workspace = config.workspace, reload = false) {
     redirect: "manual",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ password: config.editorPassword }),
-    signal: AbortSignal.timeout(5000),
+    // The first request also wakes an idle editor and waits for its health check.
+    signal: AbortSignal.timeout(20000),
   });
   const cookies = response.headers.getSetCookie().map((raw) => {
     const first = raw.split(";")[0],
@@ -973,7 +975,8 @@ const server = http.createServer(async (req, res) => {
       if (req.url === "/space-route") {
         return browserSpaces.setRoute(input.space, input.route || "");
       }
-      if (req.url === "/login-open" || (req.url === "/new" && !input.space && (input.route || isClaudeSignIn(input.url)))) {
+      const accountHome = input.account && (input.url === "https://claude.ai" || input.url === "https://claude.ai/");
+      if (req.url === "/login-open" || (req.url === "/new" && !input.space && (input.route || accountHome || isClaudeSignIn(input.url)))) {
         const external = req.url === "/new" && !isClaudeSignIn(input.url);
         const provider = signInProvider(input.url, input.provider);
         const reuseMarker = provider === "antigravity"
@@ -1173,6 +1176,10 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ error: error.message }));
   }
 });
+// The workbench keeps its connections for 30 seconds between requests and
+// each new one costs it an SSH session. Node's default of 5 seconds closed
+// them first, also in the middle of a request that had just been sent.
+server.keepAliveTimeout = 45000;
 server.listen(18500, "127.0.0.1");
 (async () => {
   // A cold guest can spend several seconds initializing the sandbox and fonts.

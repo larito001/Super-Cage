@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { webcrypto } from "node:crypto";
 import { translate } from "./message-catalog.mjs";
+import { shortcutKey } from "./platform.mjs";
 import { caretPollDelay, caretPollFast, caretFreshFor } from "./caret-poll.mjs";
 const source = readFileSync(
   new URL("./remote-input.js", import.meta.url),
@@ -74,6 +75,7 @@ function fixture(native = false, browserComposition = false, options = {}) {
     caretPollFast,
     caretFreshFor,
     translate,
+    shortcutKey,
     Promise,
     Map,
     Set,
@@ -81,6 +83,9 @@ function fixture(native = false, browserComposition = false, options = {}) {
     crypto: webcrypto,
     TextEncoder,
     Blob,
+    KeyboardEvent: class extends Event {
+      constructor(type, { bubbles, cancelable, ...init }) { super(type, { bubbles, cancelable }); Object.assign(this, init); }
+    },
     Uint8Array,
     atob,
     ClipboardItem: class { constructor(values) { this.values = values; } },
@@ -122,20 +127,21 @@ function fixture(native = false, browserComposition = false, options = {}) {
     container,
     {
       mode: () => mode,
+      claudeDesktop: options.claudeDesktop,
       systemClipboard: () => systemClipboard,
       clipboardActive: options.clipboardActive,
       syncClipboard: options.syncClipboard,
       preparePaste: options.preparePaste,
       copyText: options.copyText,
       onStatus: (t) => statuses.push(t),
-      onFallback() {},
+      onFallback: options.onFallback || (() => {}),
       isActive: options.isActive || (() => true),
       canDrop: options.canDrop,
       onDropActivate: options.onDropActivate,
       setCopyContext: async (context, valid) => { if (valid()) copyContexts.push(context); },
-      insertText: async (text) => {
+      insertText: options.insertText || (async (text) => {
         texts.push(text);
-      },
+      }),
       insertComposition: browserComposition ? async (id, value) => {
         if (id !== currentTabId) throw new Error("Input target changed");
         compositions.push({ id, ...value });
@@ -295,6 +301,71 @@ test("a desktop uses its scoped clipboard and preserves held Control during past
     assert.equal(synced, 1);
     assert.equal(f.reads(), 0);
     assert.ok(!f.keys.some(([sym, , down]) => sym === 0xffe3 && down === false));
+  } finally { f.controller.dispose(); }
+});
+
+test("browser paste synchronizes the clipboard on the Russian keyboard layout", async () => {
+  let synced = 0;
+  const f = fixture(true, false, {
+    clipboardActive: () => true,
+    syncClipboard: async () => { synced++; },
+  });
+  try {
+    f.setMode("native");
+    const event = f.key("keydown", "М", "KeyV", { ctrlKey: true, shiftKey: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(synced, 1);
+    assert.equal(event.defaultPrevented, true);
+    assert.ok(f.keys.some(([sym, code, down]) => sym === 0x76 && code === "KeyV" && down));
+  } finally { f.controller.dispose(); }
+});
+
+test("web workbench reads the clipboard for non-Latin paste without a native bridge", async () => {
+  const f = fixture(false);
+  try {
+    const e = f.key("keydown", "м", "KeyV", {ctrlKey:true});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(e.defaultPrevented, true);
+    assert.equal(f.reads(), 1);
+    assert.deepEqual(f.pastes, ["中文🙂"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("browser paste keeps Shift after clipboard synchronization", async () => {
+  let finishSync;
+  const sync = new Promise(resolve => { finishSync = resolve; });
+  const f = fixture(true, false, {
+    clipboardActive: () => true,
+    syncClipboard: () => sync,
+  });
+  try {
+    f.setMode("native");
+    f.key("keydown", "Shift", "ShiftLeft", { shiftKey: true });
+    f.key("keydown", "V", "KeyV", { ctrlKey: true, shiftKey: true });
+    f.key("keyup", "Shift", "ShiftLeft");
+    finishSync();
+    await new Promise(resolve => setImmediate(resolve));
+    const pasteIndex = f.keys.findIndex(([sym, code, down]) => sym === 0x76 && code === "KeyV" && down);
+    assert.ok(pasteIndex > 0);
+    const shifts = f.keys.slice(0, pasteIndex).filter(([, code]) => code === "ShiftLeft");
+    assert.deepEqual(shifts.at(-1), [0xffe1, "ShiftLeft", true]);
+    assert.ok(f.keys.slice(pasteIndex).some(([, code, down]) => code === "ShiftLeft" && !down));
+  } finally { f.controller.dispose(); }
+});
+
+test("the browser handles Ctrl+C and Ctrl+X on the Russian keyboard layout", () => {
+  const f = fixture(true, false, { clipboardActive: () => true });
+  try {
+    f.setMode("native");
+    for (const [cyrillic, code, expected] of [["с", "KeyC", 0x63], ["ч", "KeyX", 0x78]]) {
+      const event = f.key("keydown", cyrillic, code, { ctrlKey: true });
+      assert.equal(event.defaultPrevented, true);
+      assert.ok(f.keys.some(([sym, physical, down]) => sym === expected && physical === code && down));
+      f.key("keyup", cyrillic, code);
+    }
+    const beforeAltGr = f.keys.length;
+    f.key("keydown", "с", "KeyC", { ctrlKey: true, altKey: true });
+    assert.equal(f.keys.length, beforeAltGr, "AltGr must not send a guest copy chord");
   } finally { f.controller.dispose(); }
 });
 
@@ -459,6 +530,192 @@ function fakeClock() {
   };
 }
 
+test("Windows Claude Desktop keeps WebView focus across successive Pinyin compositions", async () => {
+  const clock = fakeClock();
+  const calls = [];
+  const f = fixture(true, true, {
+    ...clock,
+    claudeDesktop: true,
+    surface: {
+      width: 800, height: 600,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    },
+    native: async (name, value) => { calls.push({ name, value }); return true; },
+  });
+  try {
+    f.win.chrome = { webview: {} };
+    f.win.cageNativeIMEAvailable = true;
+    f.rfb.focus();
+    await clock.advance(0);
+    for (const [pinyin, word] of [["wo", "我"], ["jintian", "今天"]]) {
+      inputEvent(f, "compositionstart");
+      f.target.value = pinyin;
+      inputEvent(f, "input", { data: pinyin, inputType: "insertCompositionText", isComposing: true });
+      inputEvent(f, "compositionend", { data: word });
+      await new Promise(resolve => setImmediate(resolve));
+      await clock.advance(caretPollFast);
+    }
+    assert.equal(calls.some(({ name }) => name === "remoteInput"), false);
+    assert.deepEqual(f.compositions.filter(e => e.mode === "commit").map(e => e.text), ["我", "今天"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("Windows Claude Desktop sends a phrase delivered per ideograph as one insertion", async () => {
+  const clock = fakeClock();
+  const f = fixture(false, false, { ...clock, claudeDesktop: true });
+  try {
+    f.win.chrome = { webview: {} };
+    f.rfb.focus();
+    for (const character of "今天天") assert.equal(f.key("keydown", character, "").defaultPrevented, true);
+    for (const character of "气很好") {
+      f.target.value = character;
+      inputEvent(f, "input", { data: character, inputType: "insertText" });
+    }
+    assert.deepEqual(f.texts, []);
+    await clock.advance(8);
+    assert.deepEqual(f.texts, ["今天天气很好"]);
+    await clock.advance(100);
+    assert.deepEqual(f.texts, ["今天天气很好"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("a stream of ideographs flushes eight milliseconds after the first character", async () => {
+  const clock = fakeClock();
+  const f = fixture(false, false, { ...clock, claudeDesktop: true });
+  try {
+    f.win.chrome = { webview: {} };
+    f.rfb.focus();
+    f.key("keydown", "中", "");
+    await clock.advance(7);
+    f.key("keydown", "国", "");
+    await clock.advance(1);
+    assert.deepEqual(f.texts, ["中国"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("a single oversized dictation bypasses the buffer intact after earlier text", async () => {
+  const clock = fakeClock();
+  const f = fixture(false, false, { ...clock, claudeDesktop: true });
+  try {
+    f.win.chrome = { webview: {} };
+    f.rfb.focus();
+    const dictated = "中".repeat(1023) + "🙂";
+    f.key("keydown", "前", "");
+    f.target.value = dictated;
+    inputEvent(f, "input", { data: dictated, inputType: "insertText" });
+    assert.deepEqual(f.texts, ["前", dictated]);
+    await clock.advance(8);
+    assert.deepEqual(f.texts, ["前", dictated]);
+  } finally { f.controller.dispose(); }
+});
+
+test("switching panes drains text accepted by the old pane and ignores subsequent input", async () => {
+  const clock = fakeClock();
+  let active = true;
+  const delivered = [];
+  const f = fixture(false, false, {
+    ...clock, claudeDesktop: true, isActive: () => active,
+    insertText: async (text, { committed }) => {
+      if (active || committed) delivered.push(text);
+    },
+  });
+  try {
+    f.win.chrome = { webview: {} };
+    f.rfb.focus();
+    f.key("keydown", "中", "");
+    active = false;
+    f.controller.deactivate();
+    f.key("keydown", "文", "");
+    await clock.advance(8);
+    assert.deepEqual(delivered, ["中"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("closing the original connection keeps undelivered text available for manual recovery", async () => {
+  const clock = fakeClock(), recovered = [];
+  let active = true;
+  const f = fixture(false, false, {
+    ...clock, claudeDesktop: true, isActive: () => active,
+    insertText: async () => { throw new Error("Input disconnected"); },
+    onFallback: text => recovered.push(text),
+  });
+  f.win.chrome = { webview: {} };
+  f.rfb.focus();
+  f.key("keydown", "字", "");
+  active = false;
+  f.controller.dispose();
+  await clock.advance(8);
+  assert.deepEqual(recovered, ["字"]);
+});
+
+test("a pending phrase is sent before the next key, click, composition or blur", async () => {
+  const clock = fakeClock();
+  const f = fixture(false, false, { ...clock, claudeDesktop: true });
+  try {
+    f.win.chrome = { webview: {} };
+    f.rfb.focus();
+    const steps = [
+      () => f.key("keydown", "Enter", "Enter"),
+      () => f.armCopy(),
+      () => inputEvent(f, "compositionstart"),
+      () => inputEvent(f, "blur"),
+    ];
+    for (const [index, step] of steps.entries()) {
+      f.key("keydown", "中", "");
+      f.key("keydown", "国", "");
+      step();
+      assert.equal(f.texts.length, index + 1);
+      assert.equal(f.texts.at(-1), "中国");
+      inputEvent(f, "compositionend", { data: "" });
+      f.rfb.focus();
+    }
+    await clock.advance(100);
+    assert.deepEqual(f.texts, ["中国", "中国", "中国", "中国"]);
+  } finally { f.controller.dispose(); }
+});
+
+test("a pending phrase is sent when the input is disposed", async () => {
+  const clock = fakeClock();
+  const f = fixture(false, false, { ...clock, claudeDesktop: true });
+  f.win.chrome = { webview: {} };
+  f.rfb.focus();
+  f.key("keydown", "中", "");
+  f.controller.dispose();
+  assert.deepEqual(f.texts, ["中"]);
+  await clock.advance(100);
+  assert.deepEqual(f.texts, ["中"]);
+});
+
+test("the first composition after a click is committed through the validated insertion", async () => {
+  const clock = fakeClock();
+  const f = fixture(false, true, { ...clock, claudeDesktop: true });
+  try {
+    f.win.chrome = { webview: {} };
+    f.rfb.focus();
+    await clock.advance(0);
+    f.armCopy();
+    inputEvent(f, "compositionstart");
+    f.target.value = "zhongguo";
+    inputEvent(f, "input", { data: "zhongguo", inputType: "insertCompositionText", isComposing: true });
+    inputEvent(f, "compositionend", { data: "中国" });
+    await clock.advance(8);
+    assert.deepEqual(f.compositions, []);
+    assert.deepEqual(f.texts, ["中国"]);
+
+    await clock.advance(caretPollFast);
+    inputEvent(f, "compositionstart");
+    inputEvent(f, "compositionend", { data: "今天" });
+    await clock.advance(8);
+    assert.deepEqual(f.compositions.filter(e => e.mode === "commit").map(e => e.text), ["今天"]);
+    assert.deepEqual(f.texts, ["中国"]);
+
+    f.armCopy();
+    inputEvent(f, "compositionstart");
+    inputEvent(f, "compositionend", { data: "" });
+    await clock.advance(8);
+    assert.deepEqual(f.texts, ["中国"]);
+  } finally { f.controller.dispose(); }
+});
 test("releasing native input cancels the active composition before its late end event", async () => {
   const clock = fakeClock();
   const calls = [];
@@ -832,6 +1089,114 @@ test("native menu paste accepts every rapid gesture, without debouncing", async 
     f.controller.dispose();
   }
 });
+test("outside Mac mode Alt+Tab sends no Alt to the guest", () => {
+  const f = fixture();
+  try {
+    f.setMode("native");
+    assert.equal(f.key("keydown", "Alt", "AltLeft", { altKey: true }).defaultPrevented, true);
+    f.win.dispatchEvent(new Event("blur"));
+    f.key("keyup", "Alt", "AltLeft");
+    assert.deepEqual(f.keys, []);
+    f.key("keydown", "Alt", "AltLeft", { altKey: true });
+    f.win.dispatchEvent(new Event("cage-window-deactivated"));
+    f.key("keyup", "Alt", "AltLeft");
+    assert.deepEqual(f.keys, []);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
+test("outside Mac mode a lone Alt still reaches the guest as a full press", () => {
+  const f = fixture();
+  try {
+    f.setMode("native");
+    f.key("keydown", "Alt", "AltLeft", { altKey: true });
+    f.key("keydown", "Alt", "AltLeft", { altKey: true, repeat: true });
+    assert.deepEqual(f.keys, []);
+    assert.equal(f.key("keyup", "Alt", "AltLeft").cancelBubble, true);
+    assert.deepEqual(f.keys, [[0xffe9, "AltLeft", true], [0xffe9, "AltLeft", false]]);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
+test("outside Mac mode Alt precedes the next key or click", () => {
+  const f = fixture();
+  const transport = [];
+  f.doc.addEventListener("keydown", (event) => transport.push(["key", event.key]));
+  try {
+    f.setMode("native");
+    f.key("keydown", "Alt", "AltLeft", { altKey: true });
+    f.key("keydown", "f", "KeyF", { altKey: true });
+    assert.deepEqual(f.keys, [[0xffe9, "AltLeft", true]]);
+    assert.deepEqual(transport, [["key", "f"]], "the letter must follow the sent Alt");
+    f.key("keyup", "f", "KeyF", { altKey: true });
+    f.key("keyup", "Alt", "AltLeft");
+    assert.deepEqual(f.keys, [[0xffe9, "AltLeft", true], [0xffe9, "AltLeft", false]]);
+
+    f.keys.length = 0;
+    f.key("keydown", "Alt", "AltRight", { altKey: true });
+    f.container.dispatchEvent(new Event("pointerdown"));
+    assert.deepEqual(f.keys, [[0xffe9, "AltRight", true]]);
+    f.win.dispatchEvent(new Event("blur"));
+    assert.deepEqual(f.keys.at(-1), [0xffe9, "AltRight", false]);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
+test("an interrupted native Alt release sends nothing, a real release sends the press", async () => {
+  const clock = fakeClock();
+  const calls = [];
+  const f = fixture(true, false, {
+    ...clock,
+    surface: {
+      width: 800,
+      height: 600,
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 600 }),
+    },
+    caretRect: async () => ({ available: true, context: "a".repeat(32), rect: [240, 120, 0, 24] }),
+    native: async (name, value) => {
+      if (name === "remoteInput") calls.push(value);
+      return true;
+    },
+  });
+  try {
+    f.setMode("native");
+    f.win.cageNativeIMEAvailable = true;
+    f.rfb.focus();
+    await clock.advance(0);
+    const { owner } = calls[0];
+    // The page textarea's events bubble to the document listeners.
+    f.target.dispatchEvent = event => f.doc.dispatchEvent(event);
+    const nativeKey = (kind, interrupted) => f.win.dispatchEvent(new CustomEvent("cage-native-input", {
+      detail: { owner, kind, key: "Alt", code: "AltLeft", altKey: kind === "keydown", interrupted },
+    }));
+    nativeKey("keydown");
+    nativeKey("keyup", true);
+    assert.deepEqual(f.keys, []);
+    nativeKey("keydown");
+    nativeKey("keyup");
+    assert.deepEqual(f.keys, [[0xffe9, "AltLeft", true], [0xffe9, "AltLeft", false]]);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
+test("Mac mode passes Option straight through", () => {
+  const f = fixture();
+  const transport = [];
+  f.doc.addEventListener("keydown", (event) => transport.push(event.key));
+  try {
+    assert.equal(f.key("keydown", "Alt", "AltLeft", { altKey: true }).defaultPrevented, false);
+    assert.deepEqual(transport, ["Alt"]);
+    f.win.dispatchEvent(new Event("blur"));
+    assert.deepEqual(f.keys, []);
+  } finally {
+    f.controller.dispose();
+  }
+});
+
 test("mapped modifier is released even after focus is lost", () => {
   const f = fixture();
   try {
@@ -1172,6 +1537,77 @@ test('remote hover shape updates even without an editable focus and rejects arbi
       assert.equal(received[0].content.y, 0.75);
       assert.equal(received[0].content.files.length, 1);
       assert.equal(received[0].content.files[0], file);
+    } finally {
+      f.controller.dispose();
+    }
+  });
+
+  test("first Windows composition after click shows local preedit preview and clears on commit", async () => {
+    const clock = fakeClock();
+    const f = fixture(false, true, { ...clock, claudeDesktop: true });
+    try {
+      f.win.chrome = { webview: {} };
+      f.rfb.focus();
+      await clock.advance(0);
+      f.armCopy();
+      inputEvent(f, "compositionstart");
+      f.target.value = "zhongguo";
+      inputEvent(f, "input", { data: "zhongguo", inputType: "insertCompositionText", isComposing: true });
+      assert.equal(f.previews.length, 1);
+      assert.equal(f.previews[0].hidden, false);
+      assert.equal(f.previews[0].textContent, "zhongguo");
+      inputEvent(f, "compositionend", { data: "中国" });
+      assert.equal(f.previews[0].hidden, true);
+      await clock.advance(8);
+      assert.deepEqual(f.texts, ["中国"]);
+    } finally {
+      f.controller.dispose();
+    }
+  });
+
+  test("composition backspace updates guest preedit instead of leaving stale syllables", async () => {
+    const clock = fakeClock();
+    const f = fixture(false, true, clock);
+    try {
+      f.rfb.focus();
+      await clock.advance(0);
+      inputEvent(f, "compositionstart");
+      f.target.value = "nihao";
+      inputEvent(f, "input", { data: "nihao", inputType: "insertCompositionText", isComposing: true });
+      f.target.value = "ni";
+      inputEvent(f, "input", { data: null, inputType: "deleteContentBackward", isComposing: true });
+      f.target.value = "";
+      inputEvent(f, "input", { data: null, inputType: "deleteCompositionText", isComposing: true });
+      await clock.advance(0);
+      assert.deepEqual(
+        f.compositions.filter(e => e.mode === "update").map(e => e.text),
+        ["nihao", "ni", ""],
+      );
+    } finally {
+      f.controller.dispose();
+    }
+  });
+
+  test("Windows AltGr non-ASCII symbols commit text and non-text punctuation passes through", async () => {
+    const clock = fakeClock();
+    const fallbacks = [];
+    const f = fixture(false, true, {
+      ...clock,
+      caretRect: async () => ({ available: false }),
+      onFallback: (text) => fallbacks.push(text),
+    });
+    try {
+      f.rfb.focus();
+      await clock.advance(0);
+      const euro = f.key("keydown", "€", "KeyE", { ctrlKey: true, altKey: true });
+      assert.equal(euro.defaultPrevented, true);
+      assert.deepEqual(f.texts, ["€"]);
+
+      const slash = f.key("keydown", "/", "Slash");
+      assert.equal(slash.defaultPrevented, false);
+      await clock.advance(100);
+      assert.deepEqual(f.texts, ["€"]);
+      assert.deepEqual(fallbacks, []);
     } finally {
       f.controller.dispose();
     }

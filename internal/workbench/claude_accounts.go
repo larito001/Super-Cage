@@ -18,9 +18,13 @@ import (
 	"unicode/utf8"
 )
 
+var errNoClaudeAllocation = errors.New("暂无可分配的 Claude 账号。请在账号面板检查登录、参与状态和额度重置时间")
+var errClaudeNeedsLogin = errors.New("所选 Claude 账号需要重新登录")
+
 // A profile ID selects a guest CLI configuration directory. Only public status
 // fields enter this registry; the official CLI owns authentication in the VM.
 type claudeAccount struct {
+	BrowserProfile          bool         `json:"browser_profile,omitempty"`
 	DesktopInstanceID       string       `json:"desktop_instance_id,omitempty"`
 	DesktopStatus           string       `json:"desktop_status,omitempty"`
 	CodeUnlinked            bool         `json:"code_unlinked,omitempty"`
@@ -28,6 +32,7 @@ type claudeAccount struct {
 	DesktopDedicatedNetwork bool         `json:"desktop_dedicated_network,omitempty"`
 	Number                  uint32       `json:"number"`
 	ID                      string       `json:"id"`
+	Name                    string       `json:"name"`
 	Label                   string       `json:"label"`
 	Source                  string       `json:"source"`
 	ProfileID               string       `json:"profile_id,omitempty"`
@@ -110,6 +115,7 @@ type claudeAccountManager struct {
 	defaultError    error
 	probe           func(context.Context, string) (claudeGuestSnapshot, error)
 	recoverLogin    func(context.Context, string, string, string) (claudeGuestSnapshot, error)
+	discardProfile  func(context.Context, string) error
 	mu              sync.Mutex
 	lastPick        string
 	recent          map[string]claudeProjectPick
@@ -175,6 +181,15 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		if a.ProxyNodeID != "" && !validClaudeID(a.ProxyNodeID) || !validClaudeID(a.ID) || ids[a.ID] || a.Source != "managed" && a.Source != "default" || a.Source == "default" && (a.Email == "" || a.ProfileID != "") || a.ProfileID != "" && !validClaudeID(a.ProfileID) || len(a.HandoffGroup) > 64 {
 			return list, errors.New("Claude 账号文件含无效或重复的记录，请从备份恢复")
 		}
+		if a.BrowserProfile && (!validClaudeID(a.DesktopInstanceID) || a.Source != "managed" || a.DesktopDedicatedNetwork) {
+			return list, errors.New("账号浏览器配置无效，请从备份恢复")
+		}
+		// Older quota probes could mark a Desktop-only identity as changed.
+		// Keep any historical readings, but discard the unbound probe status.
+		if a.CodeUnlinked {
+			a.Status = "signed_out"
+			a.UsageStatus, a.UsageCheckedAt = "", 0
+		}
 		ids[a.ID] = true
 		if a.Source == "managed" {
 			if profiles[a.guestID()] {
@@ -195,7 +210,7 @@ func (s *Server) loadClaudeAccounts() (claudeAccountList, error) {
 		return list, err
 	}
 	// Assign legacy records in their saved order before a caller can reorder them.
-	err = list.assignNumbers()
+	err = list.prepareCLIAccounts()
 	return list, err
 }
 
@@ -224,7 +239,7 @@ func (list *claudeAccountList) assignNumbers() error {
 }
 
 func (s *Server) saveClaudeAccounts(list claudeAccountList) error {
-	if err := list.assignNumbers(); err != nil {
+	if err := list.prepareCLIAccounts(); err != nil {
 		return err
 	}
 	if err := writePrivate(filepath.Join(s.profile, "claude-accounts.json"), list); err != nil {
@@ -232,6 +247,10 @@ func (s *Server) saveClaudeAccounts(list claudeAccountList) error {
 	}
 	s.desktopCatalogRevision.Add(1)
 	return nil
+}
+
+func (a claudeAccount) browserDraft() bool {
+	return a.BrowserProfile && a.Email == ""
 }
 
 func (a claudeAccount) guestID() string {
@@ -270,28 +289,36 @@ func (list *claudeAccountList) change(input claudeAccountInput) error {
 	if a == nil {
 		return errors.New("未找到 Claude 账号，请刷新面板")
 	}
+	next := *a
 	if input.Label != "" {
 		if !validClaudeLabel(label) && (label == "" || label != a.Email) {
 			return errors.New("备注最多 64 个字符，不能含控制字符")
 		}
-		a.Label = label
+		next.Label = label
 	}
 	if input.DesktopDedicatedNetwork != nil {
-		if input.ProxyNodeID != nil || a.ProxyNodeID != "" {
+		if input.ProxyNodeID != nil || a.ProxyNodeID != "" || a.BrowserProfile {
 			return errors.New("请从账号出口选择代理节点或跟随环境出口")
 		}
-		a.DesktopDedicatedNetwork = *input.DesktopDedicatedNetwork
+		next.DesktopDedicatedNetwork = *input.DesktopDedicatedNetwork
 	}
 	if input.Enabled != nil {
-		a.Enabled = *input.Enabled
+		next.Enabled = *input.Enabled
 	}
 	if input.HandoffGroup != nil {
 		group := strings.TrimSpace(*input.HandoffGroup)
 		if len(group) > 64 || strings.IndexFunc(group, unicode.IsControl) >= 0 {
 			return errors.New("接续分组最多 64 字节，不能含控制字符")
 		}
-		a.HandoffGroup = group
+		next.HandoffGroup = group
 	}
+	if input.Name != nil {
+		if err := list.renameCLIAccount(input.ID, *input.Name); err != nil {
+			return err
+		}
+		next.Name = a.Name
+	}
+	*a = next
 	return nil
 }
 
@@ -412,6 +439,20 @@ func (a claudeAccount) headroom(now time.Time) (float64, bool) {
 // must not replace Subject or GuestID by looking the record up again.
 type claudeSelection struct{ ID, GuestID, Subject string }
 
+func (list claudeAccountList) explicitCodeAccount(id string) (claudeSelection, error) {
+	a := list.find(id)
+	if a == nil || a.CodeUnlinked || a.Status != "ready" || !validClaudeID(a.ID) || !validClaudeGuestID(a.guestID()) {
+		return claudeSelection{}, errClaudeNeedsLogin
+	}
+	subject := a.subject()
+	if subject == "" {
+		return claudeSelection{}, errClaudeNeedsLogin
+	}
+	// Participation controls automatic scheduling only. The official runner
+	// checks this subject again in the launch directory, including defaults.
+	return claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: subject}, nil
+}
+
 func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace string) (claudeSelection, error) {
 	var empty claudeSelection
 	m := &s.claudeAccounts
@@ -453,15 +494,9 @@ func (s *Server) selectClaudeAccount(requestedID string, login bool, workspace s
 		return claudeSelection{ID: requestedID, GuestID: guestID}, nil
 	}
 	if requestedID != "" && requestedID != "auto" {
-		a := list.find(requestedID)
-		if a == nil || a.Status != "ready" || a.Email == "" {
-			return empty, errors.New("所选 Claude 账号需要重新登录")
-		}
-		// Participation controls automatic scheduling only. The official runner
-		// checks this subject again in the launch directory, including defaults.
-		return claudeSelection{ID: a.ID, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}, nil
+		return list.explicitCodeAccount(requestedID)
 	}
-	if len(list.Accounts) == 0 {
+	if !slices.ContainsFunc(list.Accounts, func(a claudeAccount) bool { return !a.browserDraft() }) {
 		return empty, nil
 	}
 	return s.allocateClaudeAccount(list, workspace, s.readClaudeGuestQuotas)
@@ -549,7 +584,7 @@ func (s *Server) allocateClaudeAccount(previous claudeAccountList, workspace str
 			return empty, err
 		}
 	}
-	active := s.mobileCLI.activeAccounts()
+	active := s.activeAccountRuns()
 	logins := make(map[string]bool)
 	for _, session := range s.terminals.snapshot() {
 		if session["closed"] == true {
@@ -570,13 +605,13 @@ func (s *Server) allocateClaudeAccount(previous claudeAccountList, workspace str
 	// Only a positively verified matching default profile can be admitted.
 	for i := range list.Accounts {
 		a := &list.Accounts[i]
-		if a.Source == "default" && (defaultSubject == "" || defaultSubject != claudeIdentityHash(a.Email, a.Organization)) {
+		if a.Source == "default" && !a.signedInByDefault(defaultSubject) {
 			a.Enabled = false // local selection view, not the persisted preference
 		}
 	}
 	selected := pickClaudeAccount(list, active, logins, m.lastPick, preferred, now)
 	if selected == "" {
-		return empty, errors.New("暂无可分配的 Claude 账号。请在账号面板检查登录、参与状态和额度重置时间")
+		return empty, errNoClaudeAllocation
 	}
 	a := list.find(selected)
 	return claudeSelection{ID: selected, GuestID: a.guestID(), Subject: claudeIdentityHash(a.Email, a.Organization)}, nil

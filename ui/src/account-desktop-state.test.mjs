@@ -6,14 +6,45 @@ import {
   desktopMergeNoticeTarget,
   desktopTitle,
   fallbackDesktopInstance,
+  flatDesktopTooltip,
   hasDefaultDesktop,
+  isMultiDesktopMode,
   mergedDefaultInstance,
   reconcileAccountDesktopPanes,
+  soleDesktopInstance,
   visibleDesktopCount,
+  workbenchAudioEnabled,
+  workbenchYieldsClipboard,
 } from "./account-desktop-state.mjs";
 
 const instanceA = { id: "a".repeat(24), number: 1, label: "工作账号", running: true };
 const instanceB = { id: "b".repeat(24), number: 2, label: "备用账号", running: true };
+
+test("shared audio and microphone stay enabled while viewing numbered account desktops (#1290)", () => {
+  const active = {
+    running: true,
+    storageRecovery: false,
+    environmentUpdateRequired: false,
+    connectionError: "",
+  };
+  assert.equal(workbenchAudioEnabled(active), true);
+  assert.equal(workbenchAudioEnabled({ ...active, accountDesktopShown: true }), true);
+  assert.equal(workbenchAudioEnabled({ ...active, running: false }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, storageRecovery: true }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, environmentUpdateRequired: true }), false);
+  assert.equal(workbenchAudioEnabled({ ...active, connectionError: "连接中断" }), false);
+});
+
+test("only the desktop in front connects the shared clipboard", () => {
+  const page = { key: "t3code/app", kind: "desktop-app" };
+  const pluginShown = { managementPage: "plugin-view", page, pluginDesktopRunning: { [page.key]: true } };
+  assert.equal(workbenchYieldsClipboard({ accountDesktopShown: true }), true);
+  assert.equal(workbenchYieldsClipboard(pluginShown), true);
+  // A plugin desktop that is not running has no connection to give way to.
+  assert.equal(workbenchYieldsClipboard({ ...pluginShown, pluginDesktopRunning: {} }), false);
+  assert.equal(workbenchYieldsClipboard({ ...pluginShown, managementPage: "plugins" }), false);
+  assert.equal(workbenchYieldsClipboard({ ...pluginShown, page: { key: page.key, kind: "view" } }), false);
+});
 
 test("isolated desktop clipboard stays connected across window occlusion and pauses polling only", () => {
   const active = desktopClipboardState({
@@ -134,4 +165,44 @@ test("canDeleteDesktop allows deleting any instance including sole default or so
   assert.equal(visibleDesktopCount(mergedSole), 1);
   assert.equal(canDeleteDesktop(mergedSole), true);
   assert.deepEqual(fallbackDesktopInstance(mergedSole), instanceA);
+});
+
+test("single desktop uses flat mode and switches to tree mode only with multiple instances", () => {
+  const defaultEntry = { id: "default", number: 0, label: "默认 Desktop", running: false };
+  const boundDefault = { id: "default", number: 2, label: "leexeo-max", running: true };
+  const renamedDefault = { id: "default", number: 0, label: "主力桌面", running: false };
+
+  // Unloaded, unsupported, or sole-instance catalogs stay flat.
+  assert.equal(isMultiDesktopMode(null), false);
+  assert.deepEqual(soleDesktopInstance(null), { id: "default", number: 0, label: "" });
+
+  const onlyDefault = { supported: true, instances: [defaultEntry], redirects: {}, default_removed: false };
+  assert.equal(isMultiDesktopMode(onlyDefault), false);
+  assert.deepEqual(soleDesktopInstance(onlyDefault), defaultEntry);
+  assert.equal(flatDesktopTooltip(defaultEntry), "Claude Desktop");
+  assert.equal(flatDesktopTooltip({ id: "default", number: 0, label: "Default Desktop" }, "Default Desktop"), "Claude Desktop");
+
+  const boundOnlyDefault = { supported: true, instances: [boundDefault], redirects: {}, default_removed: false };
+  assert.equal(isMultiDesktopMode(boundOnlyDefault), false);
+  assert.deepEqual(soleDesktopInstance(boundOnlyDefault), boundDefault);
+  assert.equal(flatDesktopTooltip(boundDefault), "Claude Desktop · #02 leexeo-max");
+  assert.equal(flatDesktopTooltip(renamedDefault), "Claude Desktop · 主力桌面");
+
+  const mergedSole = { supported: true, instances: [instanceA], redirects: { default: instanceA.id }, default_removed: false };
+  assert.equal(isMultiDesktopMode(mergedSole), false);
+  assert.deepEqual(soleDesktopInstance(mergedSole), instanceA);
+  assert.equal(flatDesktopTooltip(instanceA), "Claude Desktop · #01 工作账号");
+
+  const removedDefaultSole = { supported: true, instances: [instanceB], redirects: {}, default_removed: true };
+  assert.equal(isMultiDesktopMode(removedDefaultSole), false);
+  assert.deepEqual(soleDesktopInstance(removedDefaultSole), instanceB);
+
+  // Two or more instances use tree mode.
+  const twoInstances = { supported: true, instances: [defaultEntry, instanceA], redirects: {}, default_removed: false };
+  assert.equal(isMultiDesktopMode(twoInstances), true);
+  assert.equal(soleDesktopInstance(twoInstances), null);
+
+  const unsupportedMulti = { supported: false, instances: [defaultEntry, instanceA], redirects: {}, default_removed: false };
+  assert.equal(isMultiDesktopMode(unsupportedMulti), false);
+  assert.deepEqual(soleDesktopInstance(unsupportedMulti), defaultEntry);
 });

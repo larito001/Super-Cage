@@ -22,11 +22,13 @@ DISM /Online /Enable-Feature /FeatureName:HypervisorPlatform /All
 ## 安装并开始工作
 
 1. 在[项目主页](https://claude-cage.com/#download)点击“下载应用”并选择 Windows，核对对应发行条目的 `SHA256SUMS`。签名安装包名为 `SuperCage-<版本>-windows-amd64-setup.exe`；单独标明未签名的开发预览包名为 `SuperCage-<版本>-windows-amd64-setup-unsigned.exe`。未签名包可能触发未知发布者提示，需手动安装和更新。
-2. 运行安装程序，选择安装位置。首次安装时，默认选择本地 D 盘的 `D:\SuperCage`；没有本地 D 盘时使用当前用户的 `%LOCALAPPDATA%\Programs\SuperCage`。已有安装沿用原目录，也可以手动选择其他位置。安装器随附 .NET 桌面运行组件、WebView2 安装程序、QEMU、OpenSSH 客户端和代理核心，无需另装 Go、Node.js 或 Clash。
+2. 运行安装程序，选择安装位置。首次安装时，如果本地固定 D 盘根目录可创建暂存目录，默认选择 `D:\SuperCage`；否则使用当前用户的 `%LOCALAPPDATA%\Programs\SuperCage`。已有安装沿用原目录，也可以手动选择其他位置。安装器随附 .NET 桌面运行组件、WebView2 安装程序、QEMU、OpenSSH 客户端和代理核心，无需另装 Go、Node.js 或 Clash。
 3. 在“快捷方式”页选择“添加桌面快捷方式”和“添加到开始菜单”。首次安装默认勾选两项，覆盖安装沿用上次选择，旧安装按已有快捷方式恢复选择。卸载会清理 SuperCage 创建的快捷方式。
 4. 从选中的快捷方式启动 SuperCage。如果 C 盘空间有限，在初始化界面的“存储目录”中选择其他磁盘的专用空文件夹，再导入代理并启动环境；已有环境也可以从设置迁移。见[选盘与迁移步骤](getting-started.md#选择环境存储位置)。
 
-安装器不设置系统代理，不安装 SSH 服务，不把随附工具加入系统 PATH。WebView2 是 Microsoft 提供的系统浏览器运行时，其安装与维护由 Microsoft 安装程序负责。
+v0.2.2 完整版安装成功后会将终端命令所在的 `resources` 目录加入当前用户的 PATH。在新开的 PowerShell 或命令提示符中运行 `cage --help` 核对命令，`cage login` 登录 Claude 账号，进入项目文件夹后输入 `cage claude` 用默认账号开始工作。卸载时只清理安装器添加的 PATH 项。[终端命令与项目共享](guide/workbench.md#在本机终端使用-claude-code)
+
+安装器不设置系统代理，不安装 SSH 服务，也不修改系统级 PATH。WebView2 是 Microsoft 提供的系统浏览器运行时，其安装与维护由 Microsoft 安装程序负责。
 
 安装器逐文件解压到安装位置所在磁盘的暂存目录，成功后替换应用，避免在系统临时目录生成整包解压副本。Windows 临时目录仍可能保存少量安装器辅助文件；缺少 WebView2 时，Microsoft 安装程序会管理其共享运行组件的位置。
 
@@ -34,19 +36,21 @@ DISM /Online /Enable-Feature /FeatureName:HypervisorPlatform /All
 
 Windows 快捷键以 `Ctrl` 为主：`Ctrl+O` 打开项目、`Ctrl+T` 新建网页、`Ctrl+L` 定位地址栏、`Ctrl+W` 关闭标签，`Ctrl+Shift+Enter` 新建终端。终端使用 `Ctrl+Shift+C/V` 复制粘贴，`Ctrl+C` 中断命令。
 
-网页输入框短暂失焦时，工作台会尝试恢复同一标签和窗格的键盘输入。恢复期间的点击、按键、切换标签、打开设置或切换窗口会取消这次自动恢复，保留用户选择的焦点。如果网页仍不接收按键，可重新点击输入框；尚未确认的输入法组合文字会在失焦时取消。
+网页输入框短暂失焦时，工作台会尝试恢复同一标签和窗格的键盘输入。恢复期间的点击、按键、切换标签、打开设置或切换窗口会取消这次自动恢复，保留用户选择的焦点。如果网页仍不接收按键，可重新点击输入框；尚未确认的输入法组合文字会在失焦时取消。用 Alt+Tab 等方式切到其他窗口再回到 SuperCage 时，SuperCage 浏览器等远程画面里的输入框继续接收键盘和输入法输入，无需重新点击；切走前仍按住的按键（如 Alt）会在客机中松开。
 
 窗口仅保留系统标题栏，工作台直接占据下方区域。文件、项目和设置操作使用工作台入口与快捷键；检查应用更新和版本信息可从托盘图标的右键菜单打开。窗口首次打开时按当前屏幕的可用区域居中，并适配 Windows 显示缩放。手动调整后的窗口尺寸和最大化状态会保存；换屏或降低分辨率时，窗口保持在当前屏幕内。后台启动与版本检测不显示命令行窗口。
 
-从开始菜单打开 SuperCage 时，完整版和轻量客户端的后台服务都会静默启动。关闭工作台窗口会保留环境与后台任务，可从托盘图标重新打开。要退出桌面程序，在托盘菜单选择“退出 SuperCage”。本机环境仍在运行时，可以选择保留任务或停止环境；停止环境会结束其中的终端。
+从开始菜单打开 SuperCage 时，完整版和轻量客户端的后台服务都会静默启动。关闭工作台窗口会保留环境与后台任务，可从托盘图标重新打开。使用完整版时，也可在终端输入 `cage up` 来唤回窗口，或用 `cage start` 提前启动本机虚拟机。要结束本机环境里的任务并停止虚拟机、代理和后台控制服务，运行 `cage stop`。要退出桌面程序，在托盘菜单选择“退出 SuperCage”，本机环境仍在运行时可以选择保留任务或停止环境。
 
 浏览器上传通过本机文件选择窗口选取文件；下载完成可用 Windows“另存为”选择位置。侧栏“下载”提供打开文件、在资源管理器中显示与再次另存为，取消保存窗口时保留默认 Downloads 中的文件。操作与限制见[浏览器上传与下载](getting-started.md#浏览器上传与下载)。
 
 ## 更新与卸载
 
+v0.2.2 完整版可在 PowerShell 运行 `cage update --check` 检查新版，或运行 `cage update` 下载、校验并确认安装。已打开工作台时使用同一窗口的更新程序。遇到本机环境正在使用的提示，先保存任务并运行 `cage stop`，再重试。待新版工作台就绪，可用 `cage version` 核对。[命令行升级](guide/maintenance.md#从终端升级-cage)
+
 应用内更新从固定的公开 GitHub Releases 来源选择 Windows x64 安装器，并沿用预发行与正式版通道规则。检查与下载优先使用主机网络，遵循系统代理与主机代理环境变量；连接失败或等待响应超时后尝试 SuperCage 所选代理。下载安装器后校验 SHA-256、版本、产品名称和 Windows 信任的 Authenticode 签名。新安装器与当前应用的发布者公钥相同，或证书主体的国家与组织均相同，才允许自动安装；后一个条件允许发布者续期证书时更换密钥。通过 SuperCage 安装程序安装的未签名源码构建（安装目录包含官方 `Cage.install-id`）也会按内置的官方发布者身份校验官方签名安装包，并在用户确认后原地切换为官方签名发行版（设置 `CAGE_DISABLE_OFFICIAL_UPGRADE=1` 可禁用）；直接从开发构建目录运行的未签名程序保持手动更新。
 
-没有新版时隐藏更新按钮；有新版时显示金色圆形按钮。用户先保存文件并结束运行中的任务，再点击一次，按钮显示环形下载进度和百分比。校验通过后自动安装，不再二次确认。更新器先备份应用，再通过工作台统一入口停止环境、代理和控制服务，等待当前窗口退出后执行静默安装。新应用完成工作台启动确认后才认定成功；安装或启动失败时尝试恢复旧程序，保留失败原因和必要备份。磁盘空间不足、文件被其他软件占用等情况可能阻止自动恢复，应按错误信息处理。
+工作台发现新版后会显示更新按钮。点击即可下载，期间可继续使用 SuperCage。安装包校验通过后，先保存文件，再在工作台确认“保存并停止环境后安装”。更新器会备份应用，并核对本机环境已停止。旧程序退出后才开始替换文件。新版工作台启动并确认就绪后，更新才算完成。安装或启动失败时会尝试恢复旧程序，并保留失败原因和必要备份。磁盘空间不足或文件被其他软件占用时，按错误信息处理。
 
 手动更新前也应保存文件、停止环境并退出 SuperCage，再运行新版安装器。旧后台仍运行时安装器会拒绝覆盖。环境工具在“设置 → 环境与恢复”中单独更新，替换应用会保留原环境与数据。
 
@@ -61,17 +65,21 @@ Windows Hypervisor Platform 已启用时，QEMU 仍可能因嵌套虚拟化初�
 SuperCage 支持含中文的安装目录。启动时优先读取随附 QEMU 的 UEFI 固件，无需在用户目录另存副本。在默认虚拟 CPU 配置下，SuperCage 会向 Windows 虚拟机监控程序平台查询可用指令；Claude Code 需要虚拟 CPU 提供 SSE4.2。自行指定了虚拟 CPU 型号的环境仍沿用该设置。
 
 - 提示虚拟化不可用：检查 BIOS/UEFI 的虚拟化开关及 Windows 虚拟机监控程序平台，重启后再试。远程或嵌套虚拟机还需要外层宿主允许嵌套虚拟化。
+- 功能已启用但提示虚拟机监控程序没有运行：SuperCage 会读取 Windows 为本次启动记录的 `hypervisorlaunchtype`。显示为 Off 时，启动项禁止了虚拟机监控程序，启用 Windows 功能不会改变这一设置；显示“未能检查”时，可在管理员终端运行只读命令 `bcdedit /enum`，查看当前启动项中的 `hypervisorlaunchtype`。值为 Off 时由管理员运行 `bcdedit /set hypervisorlaunchtype auto`，重启电脑后再在 SuperCage 中重新检测；修改只在下次启动后生效，重启前检测结果不会变化。SuperCage 不会修改启动设置。
+- 安装、更新或卸载提示 PowerShell 受限语言模式（ConstrainedLanguage）：WDAC 或 AppLocker 策略限制了 Windows PowerShell，安装器所需的脚本无法运行，与文件夹权限无关。可在 PowerShell 运行 `$ExecutionContext.SessionState.LanguageMode` 核对，请由设备管理员调整策略后重试。
 - 提示缺少 WebView2：重新运行完整安装程序。不要从第三方站点下载同名 DLL。
 - 提示 Windows 应用程序控制或签名校验阻止了 QEMU：检查 Windows 安全中心和 CodeIntegrity/Operational 事件。使用带可信签名的完整发布包，保留原来的环境存储位置和虚拟磁盘。
 - 工作台能打开，环境不能联网：检查 SuperCage 内是否已选择节点及网络检查结果。Windows 浏览器能联网不表示 SuperCage 节点已配置。
 - 提示权限或路径不可用：使用当前用户有权限访问的本地目录，不把 SuperCage 安装目录、私有配置或磁盘根目录作为共享项目。更新器拒绝含符号链接或目录联接的安装路径。
 - Go 或运行时进程无报错挂起且 CPU 为 0%：检查本机是否安装了企业/高校同步盘客户端（如基于 AnyShare 的同步盘）或其他向新建进程注入监控 DLL 的软件；可在 PowerShell 中用 `(Get-Process cage).Modules`（构建期查看 `compile`）确认是否被注入非系统 DLL，并将 `cage.exe`、`SuperCage.exe`、`mihomo.exe`、`qemu-system-x86_64.exe`、`qemu-img.exe`、`ssh.exe` 加入其排除列表或暂停相关监控服务后重试。
 
+Windows 同时安装了原生 Claude Desktop（MSIX）或 CLI 时，先确认连接来自哪个进程，可在任务管理器中核对程序路径和启动项。SuperCage 的联网状态只描述 SuperCage 环境。若 Windows 防火墙已设为默认阻止出站，仍需查看当前网络配置文件下按程序路径或应用包匹配的有效规则：显式允许规则可放行匹配的连接，匹配的显式阻止规则优先。[Windows 防火墙规则优先级](https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/rules) · [程序和应用包规则筛选](https://learn.microsoft.com/en-us/powershell/module/netsecurity/get-netfirewallapplicationfilter)
+
 反馈问题时提供 SuperCage 版本、Windows 版本与内部版本号、CPU 架构、失败步骤和错误原文。不要附带代理密码、订阅链接、会话地址或未脱敏的配置文件。
 
 ## Windows 源码构建
 
-在 Windows x64 上从仓库根目录运行以下步骤。构建脚本需要 PowerShell 7，可用 `pwsh` 打开终端。安装命令行工具后重新打开终端，或在当前会话中更新 `PATH`。
+在 Windows x64 上安装以下工具。构建脚本需要 PowerShell 7，可用 `pwsh` 打开终端。安装命令行工具后重新打开终端，或在当前会话中更新 `PATH`。
 
 | 工具 | 版本与用途 |
 | --- | --- |
@@ -83,6 +91,16 @@ SuperCage 支持含中文的安装目录。启动时优先读取随附 QEMU 的 
 | [WebView2 Evergreen 运行时](https://developer.microsoft.com/microsoft-edge/webview2/) | 本机需安装此运行时，构建完成后会启动工作台进行自检。 |
 | [MSYS2](https://www.msys2.org/)、NSIS | MSYS2 的 UCRT64 环境用于编译 QEMU。生成安装包还需要 NSIS。 |
 
+先在可写的本地 NTFS 目录中打开 PowerShell，用 Git 获取源码。仓库中的 Lima 配置和模板包含相对符号链接。请确认当前用户有创建符号链接的权限，例如已启用 Windows 开发者模式。[Git for Windows 符号链接说明](https://gitforwindows.org/symbolic-links.html)
+
+```powershell
+git clone -c core.symlinks=true https://github.com/larito001/Super-Cage.git
+Set-Location Super-Cage
+Get-Content .\third_party\lima\pkg\cidata\cloud-config.yaml -TotalCount 1
+```
+
+最后一条命令应输出 `#cloud-config`。若输出 `cidata.TEMPLATE.d/user-data`，说明 Git 将链接检出为只含目标路径的文本文件。用 Windows 自带的 `tar.exe` 解压 GitHub 的 **Code → Download ZIP** 也可能因无法创建链接而报错，即使其他文件已解压，源码仍不完整。遇到这两种情况时，确认链接权限后，在新的目录按上述命令重新克隆。
+
 把 MSYS2 安装到简短、只含 ASCII 且无空格的本地路径，例如 `C:\msys64`。打开 **MSYS2 UCRT64**，运行 `pacman -Syu` 更新。国内网络下若默认镜像 `mirror.msys2.org` 频繁返回 503 或超时，可将 `/etc/pacman.d/mirrorlist.*` 切换至国内镜像站（如 USTC 或 TUNA），并注意 `pacman.conf` 中各 MinGW 仓库共用 `mirrorlist.mingw`（含 `$repo` 变量）。若更新时终端关闭，重新打开 UCRT64 再运行一次。若 `pacman` 长时间没有进度，日志反复出现 `gpg: waiting for lock` 或 `starting migration from earlier GnuPG versions`，可能是 gpg-agent 无法建立本机套接字（目前见于部分 Windows 11 预览版本）。结束 MSYS2 中残留的 `gpg`、`gpg-agent`、`dirmngr` 和 `pacman` 进程，删除 `/etc/pacman.d/gnupg/` 下的 `.#lk*`、`*.lock` 和 `S.gpg-agent*` 后重试；仍然卡住时先排查 Windows 更新或安全软件对 AF_UNIX 套接字的影响，不建议关闭软件包签名校验。更新完成后安装下列依赖，包清单与 CI 一致。[Windows CI 工具配置](../.github/actions/windows-toolchain/action.yml)
 
 ```bash
@@ -90,6 +108,7 @@ pacman -S --needed make patch diffutils git tar gzip findutils curl \
   mingw-w64-ucrt-x86_64-{gcc,glib2,pixman,libslirp,dtc,ninja,python,pkgconf}
 ```
 
+仓库中的 Lima 模板包含 Git 符号链接。Windows 上的 Git 未启用 `core.symlinks`，或当前账户不能创建符号链接时，这些条目会检出为只含目标路径的文本文件，例如 `third_party/lima/pkg/cidata/cloud-config.yaml` 只有一行 `cidata.TEMPLATE.d/user-data`。构建开始时会逐项核对，条目未还原时在编译 QEMU 之前停止。可以启用 Windows 开发者模式后用 `git clone -c core.symlinks=true` 重新克隆；受管电脑无法启用时，在仓库根目录运行 `.\scripts\link-windows.ps1`，脚本以普通用户权限用硬链接还原这些条目，目录条目使用目录联接。还原后 `git status` 会把这些文件列为已修改。拉取或切换分支时若 Git 提示它们有本地修改，先运行 `.\scripts\link-windows.ps1 -Undo`，完成后再运行一次 `.\scripts\link-windows.ps1`。链接目标更新后硬链接不会跟随，构建检查会提示重新运行脚本。还原和撤销时，若普通文件含有本地编辑或旧模板内容，脚本会先在 Git 目录的 `cage-link-backups` 下保留副本，并打印备份路径。已有符号链接或目录联接指向其他位置时，脚本会停下并显示路径；手动移开该链接后可再运行同一命令。
 回到普通用户的 PowerShell 7，从仓库根目录构建。按实际安装位置设置 `CAGE_MSYS2_ROOT`。
 
 ```powershell
@@ -97,15 +116,26 @@ $env:CAGE_MSYS2_ROOT = 'C:\msys64'
 .\scripts\build-windows.ps1
 ```
 
-首次构建会下载并校验 QEMU 源码，再编译 `qemu-system-x86_64.exe` 和 `qemu-img.exe`。QEMU 配置阶段所需的 pip、setuptools、wheel 与 packaging 由 [dependencies.json](../packaging/windows/dependencies.json) 固定版本与 SHA-256，下载校验后放在依赖缓存的 `qemu-python-wheels` 目录，配置时不访问 PyPI。这些包只用于构建，不随安装包分发。源码优先使用项目发行页上的归档，下载失败时回退到 Git。两种方式都校验源码 tar 文件的 SHA-256。MSYS2 的 tar 会将归档里的相对链接展开为普通文件或目录，普通账户即可解包。QEMU 在独立的短路径目录下编译，默认尝试 MSYS2 的 `tmp`，SuperCage 仓库路径可以有空格和中文。如果该目录不可写，可设置 `$env:CAGE_QEMU_BUILD_ROOT = 'D:\SuperCageBuildTemp'`，使用普通用户可写、无空格且仅含 ASCII 字符的路径。这个目录还要足够短：QEMU 配置阶段由 pip 在其下创建很深的临时路径，目录过长时会报 `The filename or extension is too long`，脚本会提前给出警告。用 `SUBST` 映射的短盘符无效，Python 会展开为原来的物理路径，须直接使用短的物理目录。
+首次构建会下载并校验 QEMU 源码，再编译 `qemu-system-x86_64.exe` 和 `qemu-img.exe`。QEMU 配置阶段所需的 pip、setuptools、wheel 与 packaging 由 [dependencies.json](../packaging/windows/dependencies.json) 固定版本与 SHA-256，下载校验后放在依赖缓存的 `qemu-python-wheels` 目录，配置时不访问 PyPI。这些包只用于构建，不随安装包分发。源码优先使用项目发行页上的归档，下载失败时回退到 Git。两种方式都校验源码 tar 文件的 SHA-256。MSYS2 的 tar 会将归档里的相对链接展开为普通文件或目录，普通账户即可解包。QEMU 在独立的短路径目录下编译，默认尝试 MSYS2 的 `tmp`，SuperCage 仓库路径可以有空格和中文。如果该目录不可写，可设置 `$env:CAGE_QEMU_BUILD_ROOT = 'D:\CageBuildTemp'`，使用普通用户可写、无空格且仅含 ASCII 字符的路径。这个目录还要足够短：QEMU 配置阶段由 pip 在其下创建很深的临时路径，目录过长时会报 `The filename or extension is too long`，脚本会提前给出警告。用 `SUBST` 映射的短盘符无效，Python 会展开为原来的物理路径，须直接使用短的物理目录。
 
-QEMU 下载前会分别编译、链接并运行最小 C 和 C++ 程序。默认 GCC 和 G++ 的 `-B` 指向 MSYS2 的 `ucrt64/bin`，使汇编器和链接器从同一目录加载工具链 DLL。这能避开 `System32` 内旧版 `zlib1.dll` 与 GCC 默认子工具的冲突。如果设置了 `CC` 或 `CXX`，构建沿用对应的显式配置。预检失败时查看编译器输出。配置失败时，脚本会显示 `config.log` 和 `meson-logs/meson-log.txt` 所在目录。
+QEMU 下载前会分别编译、链接并运行最小 C 和 C++ 程序。默认 GCC 和 G++ 的 `-B` 指向 MSYS2 的 `ucrt64/bin`，使汇编器和链接器从同一目录加载工具链 DLL。这能避开 `System32` 内旧版 `zlib1.dll` 与 GCC 默认子工具的冲突。如果设置了 `CC` 或 `CXX`，构建沿用对应的显式配置。
+
+预检失败时，终端显示失败阶段、可取得的退出码和本地 `compiler-preflight.log` 的路径。详细编译器输出保存在这个日志里。若系统目录有 `zlib1.dll` 且日志出现 DLL 加载或汇编器错误，可先清除自定义的 `CC` 和 `CXX`，让构建使用默认工具目录后重试。如果失败发生在随后的 QEMU 配置阶段，脚本会显示 `config.log` 和 `meson-logs/meson-log.txt` 所在目录。[#403](https://github.com/larito001/Super-Cage/issues/403)
 
 依赖默认缓存到 `_output/windows-deps`，可给构建和打包命令传入相同的 `-DependencyCache` 复用缓存。QEMU 按源码、构建脚本和 `CC`/`CXX` 分目录缓存。完整运行时通过加载及哈希校验后才写入缓存，失败后可以直接重试。云部署包的 Linux Mihomo 归档缓存在 `_output/linux-deps`，下载完成并通过 SHA-256 校验后才写入缓存。也可先运行 `.\scripts\fetch-windows-dependencies.ps1` 预取。若公司网络要求代理，在当前构建会话按需设置 `HTTPS_PROXY`、`HTTP_PROXY` 和获准使用的 `GOPROXY`，再重试 NuGet、Go 或构建依赖下载。保留原有证书与哈希校验。
 
-NuGet 报 `Central Directory corrupt` 或 `Received an unexpected EOF or 0 bytes from the transport stream` 时，检查代理是否截断了运行时包的下载。已完成的 QEMU、前端和 NuGet 全局包缓存可以保留。从官方来源下载完整的同版本 `.nupkg`，与 NuGet 官方目录记录的 `packageHash` 核对一致后放入本地目录，再保留 `--locked-mode` 重试还原。命令行同时指定官方源和本地目录时，把 HTTPS 源写在前面，例如 `dotnet restore .\desktop\windows\Cage.Windows.csproj --locked-mode -r win-x64 -p:Configuration=Release --source https://api.nuget.org/v3/index.json --source C:\CageNuGetFeed`；本地目录在前时，部分 SDK 会把后面的地址当作文件路径并报 `NU1301`。也可通过 `NuGet.Config` 配置本地包源。
+NuGet 报 `Central Directory corrupt` 或 `Received an unexpected EOF or 0 bytes from the transport stream` 时，检查代理是否截断了运行时包的下载。已完成的 QEMU、前端和 NuGet 全局包缓存可以保留。从官方来源下载完整的同版本 `.nupkg`，与 NuGet 官方目录记录的 `packageHash` 核对一致后放入本地目录，再保留 `--locked-mode` 重试还原。命令行同时指定官方源和本地目录时，把 HTTPS 源写在前面，例如 `dotnet restore .\desktop\windows\SuperCage.Windows.csproj --locked-mode -r win-x64 -p:Configuration=Release --source https://api.nuget.org/v3/index.json --source C:\CageNuGetFeed`；本地目录在前时，部分 SDK 会把后面的地址当作文件路径并报 `NU1301`。也可通过 `NuGet.Config` 配置本地包源。
 
-应用输出到 `_output/windows-amd64/app`。本地默认自检目录是仓库内的 `_output/workbench-smoke`。源码如果检出到 AppData 或重解析到其他私有目录，构建会在开始前提示把 `RUNNER_TEMP` 指向 AppData 外的普通本地目录，例如 `D:\SuperCageBuildTemp`。若自检失败，构建输出会显示已识别的共享目录错误、候选应用目录和诊断路径。可查看 `smoke.json` 和 `profile/logs/events.jsonl`。`prepareStatus=prepared` 是自检结束时后台的停止确认。
+应用输出到 `_output/windows-amd64/app`。本地默认自检目录是仓库内的 `_output/workbench-smoke`。源码如果检出到 AppData 或重解析到其他私有目录，构建会在开始前提示把 `RUNNER_TEMP` 指向 AppData 外的普通本地目录，例如 `D:\CageBuildTemp`。源码位于 exFAT、FAT32 等不保存文件所有者和权限的分区（常见于外接 SSD、U 盘）时，SuperCage 无法确认私有文件归当前用户所有，自检窗口不会启动；构建同样会在开始前提示，把 `RUNNER_TEMP` 指向 NTFS 分区上 AppData 外的目录，例如 `C:\CageBuildTemp`。若自检失败，构建输出会显示已识别的共享目录错误、候选应用目录和诊断路径。可查看 `smoke.json` 和 `profile/logs/events.jsonl`。`prepareStatus=prepared` 是自检结束时后台的停止确认。
+
+工作台自检会打开 WebView2 窗口，需要已登录用户的交互式桌面。通过 Win32-OpenSSH 或服务运行的进程位于会话 0，自检会报 `无效的窗口句柄 (0x80070578)`；`build-windows.ps1` 和 `package-windows.ps1` 会在开始时检测并提前停止。远程构建时，在桌面会话中运行，或用交互式登录的一次性计划任务运行构建与打包脚本（该用户须已登录桌面）：
+
+```powershell
+$action = New-ScheduledTaskAction -Execute 'pwsh.exe' -Argument '-NoProfile -WindowStyle Hidden -File C:\path\package.ps1'
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+Register-ScheduledTask -TaskName CageBuildOnce -Action $action -Principal $principal -Force
+Start-ScheduledTask CageBuildOnce   # 完成后 Unregister-ScheduledTask CageBuildOnce
+```
 
 源码构建常见主机环境问题排查：
 
@@ -128,3 +158,5 @@ $env:Path = "$(Join-Path $tools 'nsis-3.13');$env:Path"
 ## 静默安装选项
 
 静默安装可同时传入 `/DESKTOPSHORTCUT=0|1` 和 `/STARTMENUSHORTCUT=0|1`。若指定安装目录，`/D=` 必须是最后一项，只出现一次。目录要用绝对盘符和反斜杠，路径中有空格也无需加引号。未提供快捷方式参数的静默更新沿用上次选择。
+
+`/DIAGNOSTICS=` 后面跟一个可写的 JSON 路径时，安装器记下当前阶段、结果和 `helperExit`。`/S` 或 `/UPDATE` 没有这个参数时，同一条记录写到临时目录的 `Cage-setup-diagnostics.json`。解包应用时阶段仍是 `unpacking_application`，`helperExit` 为 `unpack_files`；写出 `Uninstall.exe` 时阶段是 `writing_uninstaller`，`helperExit` 为 `write_uninstaller`。安装器进程在进入自己的脚本之前就退出时，这个文件不会出现。

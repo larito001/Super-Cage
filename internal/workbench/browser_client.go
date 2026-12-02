@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 )
 
 const browserResponseLimit = 1 << 20
@@ -29,9 +29,15 @@ type browserClient struct {
 func newBrowserClient(parent context.Context) *browserClient {
 	ctx, cancel := context.WithCancel(parent)
 	return &browserClient{ctx: ctx, cancel: cancel, http: &http.Client{
-		Transport:     &http.Transport{Proxy: nil, IdleConnTimeout: 90 * time.Second, MaxIdleConnsPerHost: 8, DialContext: (&net.Dialer{Timeout: 5 * time.Second}).DialContext},
+		Transport:     &http.Transport{Proxy: nil, IdleConnTimeout: 30 * time.Second, MaxIdleConnsPerHost: 8, DialContext: (&net.Dialer{Timeout: 8 * time.Second}).DialContext},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect refused") },
 	}}
+}
+
+func (c *browserClient) closeIdle() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
 }
 
 func (c *browserClient) close() {
@@ -87,7 +93,7 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 	switch path {
 	case "/activate", "/visibility", "/navigate", "/reload", "/close", "/vault", "/ime":
 		timeout = 10 * time.Second
-	case "/new", "/login-open":
+	case "/new", "/login-open", "/editor":
 		timeout = 25 * time.Second
 	case "/audit", "/paste-image", "/tailnet":
 		timeout = 20 * time.Second
@@ -131,6 +137,7 @@ func (c *browserClient) request(ctx context.Context, token, method, path string,
 			"Unknown browser action":                                     "浏览器组件不支持这次操作。请更新环境组件后再试。",
 			"Split controller unavailable":                               "分屏组件没有就绪。请更新环境组件后重新打开分屏。",
 			"Editor authentication is unavailable":                       "编辑器的本地登录会话不可用。请从 SuperCage 重新打开编辑器。",
+			"Editor is not installed":                                    "请先在设置中更新环境工具，再打开编辑器。",
 			"文件接收网页已切换，请返回原网页重试":                                         "文件接收网页已切换，请返回原网页重试。",
 			"浏览器组件未能恢复，请重启环境":                                            "浏览器组件未能恢复，请保存工作后重启环境。",
 			"不同浏览会话不能分屏":                                                 "所选页面属于不同浏览会话，无法放在同一个分屏中。请在同一会话中打开两个网页。",

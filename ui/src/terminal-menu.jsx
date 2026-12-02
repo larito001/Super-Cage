@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, TerminalSquare } from "lucide-react";
 import { AgentIcon, ProviderIcon } from "./agent-icon";
 import { InlineSelect } from "./inline-select";
@@ -24,6 +24,7 @@ export function TerminalMenu({
   onSelect,
 }) {
   const tr = useTranslation();
+  const accounts = useMemo(() => profiles.accounts?.filter(profile => !profile.browser_profile || profile.email) ?? null, [profiles.accounts]);
   const menu = useRef(null);
   const [configuringProvider, setConfiguringProvider] = useState("");
   const [account, setAccount] = useState("auto");
@@ -244,7 +245,7 @@ export function TerminalMenu({
       id="terminal-create-menu"
       className="menu terminal-create-menu"
       role="menu"
-      aria-label={tr("新建终端")}
+      aria-label={choice.split?.side === "right" ? tr("向右拆分") : choice.split?.side === "bottom" ? tr("向下拆分") : tr("新建终端")}
       aria-describedby={atLimit ? "terminal-limit-note" : undefined}
     >
       {atLimit && (

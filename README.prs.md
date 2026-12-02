@@ -55,6 +55,7 @@ SuperCage ترمینل، مرورگر، ویرایشگر، برنامۀ رسمی
 
 ## کاری که می توانید با SuperCage انجام دهید
 
+- **از ترمینال کمپیوتر خود با Claude Code کار کنید (v0.2.2).** فرمان `cage login` مرورگر SuperCage را برای ورود به حساب Claude باز می‌کند. در پوشۀ پروژه `cage claude` را اجرا کنید تا پوشه به اشتراک گذاشته شود و یک نشست با حساب پیش‌فرض آغاز گردد. اگر حسابی را `sarah` نام‌گذاری کرده‌اید، با `cage sarah` فقط برای همین اجرا از آن استفاده کنید. دستور `cage` به‌تنهایی راهنما را نشان می‌دهد. `cage start` سرویس SuperCage و ماشین مجازی محلی را در پس‌زمینه راه‌اندازی می‌کند و تا آماده‌شدن محیط منتظر می‌ماند. `cage up` برنامۀ دسکتاپ را باز می‌کند یا پنجرۀ باز آن را به پیش‌زمینه می‌آورد. برای به‌روزرسانی SuperCage از ترمینال، `cage update` را اجرا کنید. پس از نشر بستهٔ npm نسخهٔ v0.2.2، می‌توانید آن را با `npm install -g super-cage` نصب کنید. [فرمان‌ها و نمونه‌ها](docs/guide/workbench.md#在本机终端使用-claude-code)
 - **در یک پنجره واحد کار کنید.** Claude Code را در ترمینال اجرا کنید، تغییرات ویرایشگر را بررسی کنید و از مرورگر SuperCage برای پیش نمایش خدمات و ورود به سیستم استفاده کنید.
 - **تمام قابلیت‌ها را با بازار افزونه‌ها باز کنید.** [بازار افزونه‌های باز (cage-plugins)](https://github.com/larito001/cage-plugins) با الگوی «افزونه = MCP + گسترش» به Claude اجازه می‌دهد با صلاحیت‌های شفاف و تأیید سیستم از ابزارهای کمپیوتر شما (کنترل صفحه و کیبورد/ماوس، اسناد Office، Blender، فرمان‌ها) استفاده کند و صفحات اختصاصی به SuperCage بیفزاید. [رهنمای افزونه‌ها](docs/guide/plugins.md) · [مشخصات توسعه](docs/plugins.md)
 - **یک محیط سبک در همۀ پلتفرم‌ها.** SuperCage در macOS، Windows و Linux از همان محیط سبک Debian 13 بدون نیاز به نگهداری چند سیستم مهمان پیچیده و با همان ابزارها و روش کار استفاده می‌کند. [محیط Debian](docs/guide/guest-systems.md)
@@ -71,8 +72,10 @@ SuperCage ترمینل، مرورگر، ویرایشگر، برنامۀ رسمی
 این درخواست را برای عامل هوش مصنوعی خود (codex، dsh، workbuddy - احتمالاً Claude Code) ارسال کنید:
 
 ```markdown
-آخرین کد منبع https://github.com/larito001/Super-Cage را دریافت کن، بساز، بسته‌بندی و نصب کن. پراکسی SuperCage را طوری تنظیم کن که از گره xx در Clash محلی من و خروجی IP من یعنی xx استفاده کند. تمام روند را زیر نظر بگیر، مشکلات را مستقیماً رفع کن و در صورت نیاز برای بهبود سازگاری در پروژه issue ثبت کن.
+آخرین کد منبع https://github.com/larito001/Super-Cage را دریافت کن، بساز، بسته‌بندی و نصب کن. تنظیمات گره را از فایلی که صادر کرده‌ام [مسیر فایل] به SuperCage وارد کن. اگر از زنجیرهٔ پراکسی استفاده می‌کنم، نخست گره واسط و سپس گره خروجی را تنظیم کن. بررسی کن که IP عمومی خروجی با [IP مورد انتظار] مطابقت داشته باشد. تمام روند را زیر نظر بگیر، مشکلات را مستقیماً رفع کن و در صورت نیاز برای بهبود سازگاری در پروژه issue ثبت کن.
 ```
+
+آدرس محلی که Clash/Mihomo یا sing-box روی آن اتصال می‌پذیرد، مانند `127.0.0.1:7890`، نمی‌تواند آدرس گره بالادست باشد. [انتقال زنجیرهٔ پراکسی](docs/guide/network.md#把原客户端的代理链迁到-cage)
 
 تنها چیزی که نیاز دارید یک نقطه پایانی پروکسی شبکه قابل اعتماد است. این پروژه هیچ ارائه دهنده پروکسی را تبلیغ نمی کند. می توانید خودتان یک ارائه دهنده پیدا کنید، برای مثال با جستجوی وب سایت Black Error.
 
@@ -130,9 +133,9 @@ macOS و نسخه‌های امضاشدهٔ Windows از پراکسی انتخا
 
 این پروژه به سرعت در حال پیشرفت است. برای به اشتراک گذاشتن بازخورد به گروه جامعه بپیوندید. از نگهبانان جامعه استقبال می شود.
 
-| QQ group · 782087179 | WeChat |
+| QQ group · 710792821 | WeChat |
 | :---: | :---: |
-| <a href="assets/community-qq.png"><img src="assets/community-qq.png" alt="QQ group · 782087179" width="240" /></a> | <a href="www/src/assets/community-wechat.png"><img src="www/src/assets/community-wechat.png" alt="WeChat" width="240" /></a> |
+| <a href="assets/community-qq.png"><img src="assets/community-qq.png" alt="QQ group · 710792821" width="240" /></a> | <a href="www/src/assets/community-wechat.png"><img src="www/src/assets/community-wechat.png" alt="WeChat" width="240" /></a> |
 
 [Telegram](https://t.me/claude_cage)
 
@@ -148,7 +151,7 @@ SuperCage یک پروژه اجتماعی مستقل است و به آنتروپ�
 
 با تشکر از پروژه های زیر برای قابلیت های اساسی و مراجع طراحی:
 
-- [agent-vm](https://github.com/sylvinus/agent-vm): پایه بالادست Cage.
+- [agent-vm](https://github.com/sylvinus/agent-vm): پایه بالادست SuperCage.
 - [Lima](https://github.com/lima-vm/lima): مدیریت ماشین مجازی لینوکس.
 - [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock): شبکه ماشین مجازی.
 - [sshocker](https://github.com/lima-vm/sshocker) و [SFTP](https://github.com/pkg/sftp): به اشتراک گذاری فایل بین ماشین مجازی و میزبان.
@@ -157,7 +160,7 @@ SuperCage یک پروژه اجتماعی مستقل است و به آنتروپ�
 - [code-server](https://github.com/coder/code-server): ویرایشگر کد مبتنی بر مرورگر.
 - [AIO Sandbox](https://github.com/agent-infra/sandbox): مراجع برای طراحی محیط کار و تعامل.
 - [claude-switcher](https://github.com/YOURSJEYO/claude-switcher) و [Claude-Guardian](https://github.com/DUNHKpcc/Claude-Guardian): مراجع برای بررسی شبکه و تشخیص امنیتی.
-- [claude-post-ban-cleanup](https://github.com/l2461090/claude-post-ban-cleanup): مرجع برای فهرست‌برداری دقیق، حفاظت از داده‌ها و پاک‌سازی قابل‌بازیابی حافظهٔ نهان؛ پیاده‌سازی مستقل در Cage.
+- [claude-post-ban-cleanup](https://github.com/l2461090/claude-post-ban-cleanup): مرجع برای فهرست‌برداری دقیق، حفاظت از داده‌ها و پاک‌سازی قابل‌بازیابی حافظهٔ نهان؛ پیاده‌سازی مستقل در SuperCage.
 
 
 <a href="https://www.star-history.com/?repos=larito001%2FSuper-Cage&amp;type=date">

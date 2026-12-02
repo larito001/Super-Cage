@@ -9,13 +9,14 @@ import {
   assembleRelease, expectedFiles, prepareRelease, publishRelease, releaseFiles,
   verifyCandidate, versionPaths, workflowContext, releaseNotes,
 } from './release-control.mjs';
+import { readPin } from './proxy-core.mjs';
 
 const repository = 'larito001/Super-Cage';
 const base = `/repos/${repository}`;
 const currentVersion = (await readFile(new URL('../VERSION', import.meta.url), 'utf8')).trim();
 const windowsDependencies = JSON.parse(await readFile(new URL('../packaging/windows/dependencies.json', import.meta.url), 'utf8'));
 const linuxDependencies = JSON.parse(await readFile(new URL('../packaging/linux/dependencies.json', import.meta.url), 'utf8'));
-const macCoreVersion = (await readFile(new URL('./fetch-proxy-core.sh', import.meta.url), 'utf8')).match(/^version=(v[\d.]+)$/m)[1];
+const macCoreVersion = readPin().version;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const copy = value => structuredClone(value);
 
@@ -39,6 +40,7 @@ async function repositoryFixture(t) {
   }).trimEnd();
   git(['init', '--quiet', '--initial-branch=main']);
   await writeFile(join(root, 'VERSION'), currentVersion + '\n');
+  await writeFile(join(root, 'package.json'), JSON.stringify({ name: 'claude-cage', version: currentVersion }));
   for (const directory of ['ui', 'www']) {
     await mkdir(join(root, directory));
     const manifest = { name: directory, version: currentVersion, dependencies: { fixture: '1.0.0' } };
@@ -256,7 +258,7 @@ test('candidate verification rejects extra files and dependency edits hidden in 
     const treeSha = await f.tree(f.git(['rev-parse', `${candidate.sourceSha}^{tree}`]), [...changed].map(([path, content]) => ({ path, content })));
     const message = f.git(['show', '-s', '--format=%B', candidate.commitSha]);
     const commitSha = f.git(['commit-tree', treeSha, '-p', candidate.sourceSha], { input: message });
-    await assert.rejects(verifyCandidate(f.api, { ...candidate, commitSha }, expected), /only the five|unexpected change/);
+    await assert.rejects(verifyCandidate(f.api, { ...candidate, commitSha }, expected), /only the application version files|unexpected change/);
   });
 });
 

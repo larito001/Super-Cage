@@ -210,6 +210,74 @@ def json_file(path):
         return {}
 
 
+UNUSED_LOGIN_RECORD_LIMIT = 1 << 20
+
+
+def unused_login_profile(base):
+    """Whether a private profile can be archived after an unfinished login.
+
+    `claude auth login` writes its global configuration and backups of it,
+    and the theme sync may add settings. Credentials, an OAuth account, links
+    to shared resources or any other entry mean the profile was used.
+    """
+    try:
+        if not stat.S_ISDIR(base.lstat().st_mode):
+            return False
+        top = {entry.name: entry for entry in os.scandir(base)}
+        if set(top) - {"config", "quota.json"} or any(entry.is_symlink() for entry in top.values()):
+            return False
+        if "quota.json" in top and not top["quota.json"].is_file(follow_symlinks=False):
+            return False
+        if "config" not in top:
+            return True
+        if not top["config"].is_dir(follow_symlinks=False):
+            return False
+        records = []
+        with os.scandir(config_directory(base)) as entries:
+            for entry in entries:
+                if entry.is_symlink():
+                    return False
+                if entry.name in (".claude.json", "settings.json") and entry.is_file(follow_symlinks=False):
+                    records.append(entry.path)
+                elif entry.name == "backups" and entry.is_dir(follow_symlinks=False):
+                    with os.scandir(entry.path) as backups:
+                        for item in backups:
+                            if item.is_symlink() or not item.is_file(follow_symlinks=False):
+                                return False
+                            records.append(item.path)
+                else:
+                    return False
+        for record in records:
+            with open(record, "rb") as stream:
+                data = stream.read(UNUSED_LOGIN_RECORD_LIMIT + 1)
+            if len(data) > UNUSED_LOGIN_RECORD_LIMIT or b'"oauthAccount"' in data:
+                return False
+    except OSError:
+        return False
+    return True
+
+
+def discard_login(base):
+    if base.name == DEFAULT:
+        raise ValueError("the default login has no private profile")
+    if not os.path.lexists(base):
+        return False
+    if not unused_login_profile(base):
+        return False
+    # Login configuration and backups can also contain user settings. Move the
+    # complete directory on the same filesystem, out of active profile scans.
+    archive = base.parent.with_name(base.parent.name + "-removed")
+    archive.mkdir(mode=PRIVATE_MODE, exist_ok=True)
+    target = archive / base.name
+    if not stat.S_ISDIR(archive.lstat().st_mode) or os.path.lexists(target):
+        return False
+    try:
+        base.rename(target)
+    except FileNotFoundError:
+        return False  # another cleanup already moved this draft
+    return True
+
+
 def valid_window(data, now):
     if not isinstance(data, dict):
         return None
@@ -2579,6 +2647,12 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
         print(json.dumps(result, ensure_ascii=False))
         return 0
     base = profile(account_id)
+    if mode == "discard-login":
+        # Must run before the profile directory is created below.
+        if rest:
+            raise ValueError("unexpected arguments")
+        print(json.dumps({"removed": discard_login(base)}))
+        return 0
     if account_id == DEFAULT and mode == "login":
         raise ValueError("new logins require a private profile")
     if mode in ("usage", "snapshot") and account_id == DEFAULT and not config_directory(base).is_dir():
@@ -2686,22 +2760,29 @@ def main(args, *, mobile_settings_fd=None, verify_mobile=None):
                 finish = [scoped or OPEN, *owner_args, "--login-id", account_id, "--finish-login"]
                 subprocess.run(finish, env=os.environ, timeout=8, check=False,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if mode == "run":
+    if mode in ("run", "native"):
         if os.name != "nt" and (owner_args or scoped or sys.platform == "darwin"):
             env["BROWSER"] = _runtime["launcher"](scoped or OPEN, executable=True, arguments=owner_args, login_config=config_directory(base))
-        shared_profile_resources(base)
-        if not settings_flags(rest) and not has_status_line(base):
-            rest = ["--settings", json.dumps({"statusLine": status_line(_runtime["command_text"](__file__, ["statusline", account_id]))}), *rest]
-        rest = shared_launch_arguments(base, rest, mobile_settings_fd)
-        rest = shared_mcp_arguments(base, rest)
+        # Like Desktop, the native CLI must see the account's shared defaults
+        # through its profile even for subcommands that accept no extra flags.
+        shared_profile_resources(base, desktop=(mode == "native"))
+        if mode == "run":
+            if not settings_flags(rest) and not has_status_line(base):
+                rest = ["--settings", json.dumps({"statusLine": status_line(_runtime["command_text"](__file__, ["statusline", account_id]))}), *rest]
+            rest = shared_launch_arguments(base, rest, mobile_settings_fd)
+            rest = shared_mcp_arguments(base, rest)
         # Profile/project settings can override inherited authentication. Check
         # the actual CLI method in the project before launching the conversation.
         options = settings_flags(rest)
         # A mobile turn verifies and executes with the same anonymous settings
         # snapshot. Keep its descriptor open across the auth-status child.
         pass_fds = () if mobile_settings_fd is None else (mobile_settings_fd,)
-        reading = identity(binary, env, Path.cwd(), options, pass_fds=pass_fds) if expected else None
-        if not expected or subject(reading) != expected:
+        # Native auth subcommands report and repair the profile's actual state.
+        # They must remain usable after OAuth expires; the workbench prevents
+        # changing an identity being used by another live session.
+        auth_action = mode == "native" and rest[:1] == ["auth"]
+        reading = identity(binary, env, Path.cwd(), options, pass_fds=pass_fds) if expected and not auth_action else None
+        if not auth_action and (not expected or subject(reading) != expected):
             print("此项目未使用所选 Claude 订阅。请检查项目配置和账号登录状态。", file=sys.stderr)
             return 1
         if mobile_settings_fd is not None:

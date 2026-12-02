@@ -1,13 +1,14 @@
 package cage
 
 import (
-	"github.com/sylvinus/agent-vm/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 	"os/exec"
 	"strings"
 	"testing"
 )
 
 func TestConfiguredGuestScripts(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	p, e := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", AudioName: "speaker123", AudioDescription: "USB Speakers", ExtensionName: "My Tab Layout", DisplayWidth: 1920, DisplayHeight: 1080, BrowserWidth: 1280, BrowserHeight: 720, WebGL: "disabled", Canvas: "blocked"})
 	if e != nil {
 		t.Fatal(e)
@@ -34,6 +35,7 @@ func TestConfiguredGuestScripts(t *testing.T) {
 }
 
 func TestVirGLProvisioningAndCustomHomes(t *testing.T) {
+	skipGuestScriptOnWindows(t)
 	p, err := guestprofile.New(guestprofile.Options{Username: "alex", BrowserUsername: "web", WorkHome: "/home/projects", BrowserHome: "/home/browsing", GPUBackend: "virgl", GraphicsBackend: "opengl"})
 	if err != nil {
 		t.Fatal(err)

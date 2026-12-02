@@ -17,6 +17,48 @@ internal static class SharedClipboard
     private static bool watching, loaded, collecting;
     private static string? lastImageDigest;
 
+    // Windows clipboard locks briefly during Clipboard History, Snipping Tool,
+    // or remote-desktop sync; retry ExternalException instead of aborting sync.
+    internal static T WithRetry<T>(Func<T> operation)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return operation(); }
+            catch (ExternalException) when (attempt < 5) { Thread.Sleep(15 + attempt * 10); }
+        }
+    }
+
+    internal static void WithRetry(Action operation) =>
+        WithRetry(() => { operation(); return true; });
+
+    internal static byte[]? ReadPngBytes()
+    {
+        return WithRetry(() =>
+        {
+            var data = Clipboard.GetDataObject();
+            if (data != null && data.GetDataPresent("PNG", autoConvert: false))
+            {
+                var raw = data.GetData("PNG", autoConvert: false);
+                if (raw is MemoryStream stream)
+                {
+                    var bytes = stream.ToArray();
+                    if (bytes.Length > 0) return bytes;
+                }
+                else if (raw is byte[] buffer && buffer.Length > 0)
+                {
+                    return buffer;
+                }
+            }
+            if (!Clipboard.ContainsImage()) return null;
+            using var image = Clipboard.GetImage();
+            if (image == null) return null;
+            if ((long)image.Width * image.Height > 40_000_000) throw new IOException("图片不能超过 4000 万像素");
+            using var output = new MemoryStream();
+            image.Save(output, ImageFormat.Png);
+            return output.ToArray();
+        });
+    }
+
     // Hash dimensions and RGB pixels so an external clipboard manager (e.g.
     // remote desktop software) rewriting the same image as CF_DIB/PNG does not
     // trigger an endless clipboard ownership loop.
@@ -111,7 +153,7 @@ internal static class SharedClipboard
             }
             foreach (var copy in copies.ToArray())
             {
-                var selected = Clipboard.ContainsFileDropList() ? Clipboard.GetFileDropList().Cast<string>().ToArray() : [];
+                var selected = WithRetry(() => Clipboard.ContainsFileDropList() ? Clipboard.GetFileDropList().Cast<string>().ToArray() : []);
                 if (pending.Contains(copy.Key) || References(selected, copy.Value) || readers.Any(paths => References(paths, copy.Value))) continue;
                 await ReleaseLocal(copy.Key);
             }
@@ -140,24 +182,27 @@ internal static class SharedClipboard
         return new { ok = true };
     }
 
-    // Word processors and spreadsheets publish a rendered picture next to the
-    // text they copied. Such a copy is text: sharing the picture would replace
-    // the text with an image on both sides.
-    public static string? RichText()
+    // A cell range can advertise a bitmap preview without advertising RTF.
+    // Even an empty formatted cell should keep its native formats on the host.
+    public static string? RichText(IDataObject? data)
     {
-        if (!Clipboard.ContainsText() || !Clipboard.ContainsData(DataFormats.Rtf)) return null;
-        var text = Clipboard.GetText();
-        return text.Length > 0 ? text : null;
+        if (data == null) return null;
+        var formats = data.GetFormats(autoConvert: false);
+        var cells = formats.Any(format =>
+            format is "Biff12" or "Biff8" or "Biff5" or "XML Spreadsheet" || format == DataFormats.CommaSeparatedValue);
+        if (!cells && !formats.Contains(DataFormats.Rtf)) return null;
+        if (data.TryGetData<string>(DataFormats.UnicodeText, autoConvert: true, out var text) && text.Length > 0) return text;
+        return cells ? "" : null;
     }
 
     public static async Task<object> Read(JsonElement request, CancellationToken token)
     {
         var revision = Revision;
         var capturedGeneration = generation;
-        if (Clipboard.ContainsFileDropList())
+        if (WithRetry(Clipboard.ContainsFileDropList))
         {
             lastImageDigest = null;
-            var selected = Clipboard.GetFileDropList().Cast<string>().ToArray();
+            var selected = WithRetry(() => Clipboard.GetFileDropList().Cast<string>().ToArray());
             if (request.TryGetProperty("defer_files", out var defer) && defer.ValueKind == JsonValueKind.True)
                 return new { revision, files_pending = true, count = selected.Length };
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token, sends.Token);
@@ -179,14 +224,16 @@ internal static class SharedClipboard
             catch (OperationCanceledException) { throw new IOException("剪贴板文件传递已取消"); }
             finally { readers.Remove(selected); await Collect(); }
         }
-        if (RichText() is { } copied)
+        if (RichText(WithRetry(Clipboard.GetDataObject)) is { } copied)
         {
             lastImageDigest = null;
             return new { revision, text = copied };
         }
-        if (Clipboard.ContainsImage())
+        if (ReadPngBytes() is { } pngBytes)
         {
-            using var image = Clipboard.GetImage() ?? throw new IOException("无法读取剪贴板图片");
+            if (pngBytes.Length > 20 * 1024 * 1024) throw new IOException("图片不能超过 20 MB");
+            using var pngStream = new MemoryStream(pngBytes);
+            using var image = Image.FromStream(pngStream);
             if ((long)image.Width * image.Height > 40_000_000) throw new IOException("图片不能超过 4000 万像素");
             var initial = request.TryGetProperty("initial", out var initProp) && initProp.ValueKind == JsonValueKind.True;
             var digest = ComputeImageDigest(image);
@@ -194,14 +241,11 @@ internal static class SharedClipboard
             {
                 return new { revision, unchanged = true };
             }
-            using var output = new MemoryStream();
-            image.Save(output, System.Drawing.Imaging.ImageFormat.Png);
-            if (output.Length > 20 * 1024 * 1024) throw new IOException("图片不能超过 20 MB");
             lastImageDigest = digest;
-            return new { revision, png = Convert.ToBase64String(output.ToArray()) };
+            return new { revision, png = Convert.ToBase64String(pngBytes) };
         }
         lastImageDigest = null;
-        return new { revision, text = Clipboard.ContainsText() ? Clipboard.GetText() : "" };
+        return new { revision, text = WithRetry(() => Clipboard.ContainsText() ? Clipboard.GetText() : "") };
     }
 
     public static async Task<object> Write(JsonElement request, CancellationToken token)
@@ -233,7 +277,8 @@ internal static class SharedClipboard
             if (paths != null)
             {
                 lastImageDigest = null;
-                var files = new StringCollection(); files.AddRange(paths); Clipboard.SetFileDropList(files);
+                var files = new StringCollection(); files.AddRange(paths);
+                WithRetry(() => Clipboard.SetFileDropList(files));
             }
             else if (request.Text("png") is { Length: > 0 } png)
             {
@@ -244,11 +289,11 @@ internal static class SharedClipboard
                 if ((long)image.Width * image.Height > 40_000_000) throw new InvalidDataException("图片不能超过 4000 万像素");
                 var digest = ComputeImageDigest(image);
                 var sameOnClipboard = false;
-                if (Clipboard.ContainsImage())
+                if (WithRetry(Clipboard.ContainsImage))
                 {
                     try
                     {
-                        using var existing = Clipboard.GetImage();
+                        using var existing = WithRetry(Clipboard.GetImage);
                         if (existing != null && (long)existing.Width * existing.Height <= 40_000_000)
                         {
                             sameOnClipboard = ComputeImageDigest(existing) == digest;
@@ -257,14 +302,28 @@ internal static class SharedClipboard
                     catch { /* Fall through to write if existing image cannot be inspected. */ }
                 }
                 lastImageDigest = digest;
-                if (!sameOnClipboard) Clipboard.SetImage(image);
+                if (!sameOnClipboard)
+                {
+                    // Publish both DIB/Bitmap and PNG stream so transparency survives in modern Windows apps.
+                    using var pngCopy = new MemoryStream(bytes, writable: false);
+                    var data = new DataObject();
+                    data.SetImage(image);
+                    data.SetData("PNG", false, pngCopy);
+                    WithRetry(() => Clipboard.SetDataObject(data, copy: true));
+                }
             }
             else if (request.TryGetProperty("text", out var text))
             {
                 lastImageDigest = null;
                 var value = text.GetString() ?? "";
                 if (System.Text.Encoding.UTF8.GetByteCount(value) > 2 * 1024 * 1024) throw new InvalidDataException("文本不能超过 2 MB");
-                if (value.Length == 0) Clipboard.Clear(); else Clipboard.SetText(value);
+                // A guest may echo the cell text with Unix line endings. Keep
+                // the original clipboard owner, formulas and formatting.
+                var existing = RichText(WithRetry(Clipboard.GetDataObject));
+                if (existing == null || existing.Replace("\r\n", "\n") != value.Replace("\r\n", "\n"))
+                {
+                    WithRetry(() => { if (value.Length == 0) Clipboard.Clear(); else Clipboard.SetText(value); });
+                }
             }
             else throw new InvalidDataException("剪贴板格式无效");
             var writtenRevision = Revision;

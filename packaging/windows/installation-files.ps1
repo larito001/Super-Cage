@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'uninstall', 'detach', 'attach')][string]$Operation,
+    [Parameter(Mandatory)][ValidateSet('prepare', 'move', 'restore', 'cleanup', 'complete', 'abandon', 'verify-rollback', 'recover-rollback', 'uninstall', 'detach', 'attach', 'lock-key')][string]$Operation,
     [Parameter(Mandatory)][string]$Target,
     [string]$Source,
     [string]$Receipt,
@@ -35,6 +35,15 @@ trap {
         } catch { }
     }
     throw $failure
+}
+if ($Operation -eq 'lock-key') {
+    # Must match UpdateInstaller.FolderInstallationMutex, which Cage checks at launch.
+    $folder = [IO.Path]::GetFullPath($Target)
+    if ($folder -ne [IO.Path]::GetPathRoot($folder)) { $folder = $folder.TrimEnd('\') }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $hash = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($folder.ToUpperInvariant())) } finally { $sha.Dispose() }
+    [Console]::Out.Write([BitConverter]::ToString($hash).Replace('-', ''))
+    exit 0
 }
 $manifestName = 'Cage.install-files.json'
 $identityName = 'Cage.install-id'
@@ -135,11 +144,13 @@ function Initialize-VerifiedDeletion {
     $code = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'verified-file-deletion.cs'), [Text.Encoding]::UTF8)
     $folder = Compiler-TemporaryFolder
     $workDir = if ($env:SystemRoot -and [IO.Directory]::Exists($env:SystemRoot)) { $env:SystemRoot } elseif ($folder) { $folder.path } else { $null }
-    if (!$folder -and !$workDir) { Add-Type -TypeDefinition $code; return }
-    $saved = $env:TMP, $env:TEMP
+    $saved = $env:TMP, $env:TEMP, $env:LIB
     $savedDirectory = [Environment]::CurrentDirectory
     $pushed = $false
     try {
+        # csc.exe treats a LIB search path that does not exist as an error;
+        # this managed-only type needs no native SDK library path.
+        $env:LIB = $null
         if ($folder) { $env:TMP = $env:TEMP = $folder.path }
         if ($workDir) {
             Push-Location -LiteralPath $workDir
@@ -150,7 +161,7 @@ function Initialize-VerifiedDeletion {
     } finally {
         if ($pushed) { Pop-Location }
         [Environment]::CurrentDirectory = $savedDirectory
-        $env:TMP, $env:TEMP = $saved
+        $env:TMP, $env:TEMP, $env:LIB = $saved
         if ($folder -and $folder.created) {
             # A standard user cannot list the system temporary folder, so the
             # private folder is removed directly rather than with Remove-Item.
@@ -162,7 +173,7 @@ function Initialize-VerifiedDeletion {
     }
 }
 
-function Remove-MatchingFile([string]$Root, [string]$Relative, [string]$Hash) {
+function Remove-MatchingFile([string]$Root, [string]$Relative, [string]$Hash, $Deleted) {
     $Path = Join-Path $Root $Relative
     if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { return }
     if ((Get-Item -LiteralPath $Path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
@@ -172,6 +183,7 @@ function Remove-MatchingFile([string]$Root, [string]$Relative, [string]$Hash) {
     try {
         if ((Stream-Hash $stream) -eq $Hash) {
             if ($windows) { [CageVerifiedFile]::Delete($stream) } else { [IO.File]::Delete($Path) }
+            if ($null -ne $Deleted) { $null = $Deleted.Add([IO.Path]::GetFullPath($Path)) }
         }
     }
     finally { $stream.Dispose() }
@@ -210,16 +222,12 @@ function Program-Names([string]$Root) {
 # one by one leaves kept folders and the folder itself in place. On failure
 # every entry moved so far goes back.
 function Move-TopLevel([string]$From, [string]$To, [string[]]$Keep, [switch]$RemoveEmptyTarget) {
-    $programNames = Program-Names $From
+    $entry = $null
     [IO.Directory]::CreateDirectory($To) | Out-Null
     $moved = [Collections.Generic.List[string]]::new()
     try {
         foreach ($entry in @(Get-ChildItem -LiteralPath $From -Force)) {
             if ($entry.Name -in $Keep) { continue }
-            $script:blockedEntry = if ($programNames.Contains($entry.Name)) { 'program' }
-                elseif ($entry.Name -eq 'Cage-preserved-files') { 'preserved' }
-                elseif ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { 'link' }
-                else { 'personal' }
             $destination = Join-Path $To $entry.Name
             if (Get-Item -LiteralPath $destination -Force -ErrorAction SilentlyContinue) { throw 'The destination already has an entry of this name.' }
             if ($entry.Attributes -band [IO.FileAttributes]::Directory) { [IO.Directory]::Move($entry.FullName, $destination) }
@@ -236,6 +244,17 @@ function Move-TopLevel([string]$From, [string]$To, [string[]]$Keep, [switch]$Rem
             else { [IO.File]::Move($current.FullName, $original) }
         }
         if ($RemoveEmptyTarget -and !@(Get-ChildItem -LiteralPath $To -Force).Count) { [IO.Directory]::Delete($To) }
+        # Classify a failed move after restoring the source. Diagnostic work
+        # must not prevent a successful move or replace its original error.
+        if ($entry) {
+            try {
+                $names = Program-Names $From
+                $script:blockedEntry = if ($names.Contains($entry.Name)) { 'program' }
+                    elseif ($entry.Name -eq 'Cage-preserved-files') { 'preserved' }
+                    elseif ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { 'link' }
+                    else { 'personal' }
+            } catch { $script:blockedEntry = 'unknown' }
+        }
         throw $failure
     }
 }
@@ -265,7 +284,10 @@ function Test-HasExistingContent([string]$Path) {
 # A running process maps the replaced version's program images, so cleanup can
 # neither delete them nor move their folder. Bytes that still match the receipt
 # hold no user data and need no recovery; only then may that folder remain.
-function Test-OnlyProgramFiles([string]$Root, $Files) {
+# Another process may hold a verified and deleted file open with delete
+# sharing: it stays listed and blocks the move, but opening it is denied while
+# its deletion is pending. Any other file that cannot be read keeps the receipt.
+function Test-OnlyProgramFiles([string]$Root, $Files, $PendingDeletions) {
     $owned = @{}
     foreach ($entry in $Files) { $owned[$entry.path] = $entry.sha256 }
     $found = $false
@@ -274,7 +296,12 @@ function Test-OnlyProgramFiles([string]$Root, $Files) {
         if ($item.PSIsContainer) { continue }
         $relative = Relative-Path $Root $item.FullName
         if (!$owned.ContainsKey($relative)) { return $false }
-        try { $stream = Open-ReadLocked $item.FullName } catch { return $false }
+        try { $stream = Open-ReadLocked $item.FullName }
+        catch [UnauthorizedAccessException] {
+            if (!$PendingDeletions.Contains([IO.Path]::GetFullPath($item.FullName))) { return $false }
+            $found = $true
+            continue
+        } catch { return $false }
         try { if ((Stream-Hash $stream) -ne $owned[$relative]) { return $false } } finally { $stream.Dispose() }
         $found = $true
     }
@@ -296,6 +323,51 @@ function Complete-Transfer([string]$RetainedBackup) {
     try { $hash = Stream-Hash $receiptStream } finally { $receiptStream.Dispose() }
     Remove-MatchingFile (Split-Path $Receipt -Parent) (Split-Path $Receipt -Leaf) $hash
     if (Test-Path -LiteralPath $Receipt) { throw '安装回执在完成期间发生变化，已保留待核对。' }
+}
+
+# Both recovery entry points verify the same record against the chosen installation.
+function Confirm-RolledBackInstallation($record, [string]$parent) {
+    if ($record.kind -cne 'cage-installation' -or $record.version -ne 1 -or $record.installPath -ne $Target -or
+        $record.moves -isnot [array] -or $record.moves.Count -ne 0 -or
+        $record.files -isnot [array] -or !$record.files.Count -or $record.directories -isnot [array]) {
+        throw '此回执不属于可核验的原位升级，或仍有待迁移条目。请保留回执。'
+    }
+    foreach ($sibling in @($record.stagePath, $record.backupPath)) {
+        if (!$sibling -or !([IO.Path]::IsPathRooted($sibling)) -or (Split-Path ([IO.Path]::GetFullPath($sibling)) -Parent) -ne $parent) {
+            throw '回执中的暂存或备份目录无效。请保留回执。'
+        }
+        try { $null = Get-Item -LiteralPath $sibling -Force -ErrorAction Stop }
+        catch [Management.Automation.ItemNotFoundException] { continue }
+        throw '暂存或备份目录仍存在，请先核对其中的文件。'
+    }
+    $checked = @{}
+    foreach ($entry in $record.files) {
+        if (!$entry.path -or $entry.sha256 -notmatch '^[0-9a-f]{64}$' -or $checked.ContainsKey($entry.path)) {
+            throw '回执中的文件记录不完整或重复。'
+        }
+        $stream = [CageVerifiedFile]::OpenRead($Target, $entry.path)
+        try { $actual = Stream-Hash $stream } finally { $stream.Dispose() }
+        if ($actual -ne $entry.sha256) { throw ('原安装文件的 SHA-256 不匹配：' + $entry.path) }
+        $checked[$entry.path] = $actual
+    }
+    foreach ($required in @($identityName, $manifestName, 'SuperCage.exe', 'Uninstall.exe')) {
+        if (!$checked.ContainsKey($required)) { throw ('回执缺少原程序文件：' + $required) }
+    }
+    $original = Read-FileManifest (Join-Path $Target $manifestName)
+    if (!$original.Count -or (Get-Content -LiteralPath (Join-Path $Target $identityName) -Raw).Trim() -cne 'io.github.lee-xeo.super-cage') { throw '无法核实原安装清单或应用标识。' }
+    foreach ($name in $original.Keys) {
+        if ($checked[$name] -ne $original[$name]) { throw ('原安装清单与回执不一致：' + $name) }
+    }
+    foreach ($relative in $record.directories) {
+        if (!$relative -or $relative -match '(^/|[\\:]|(^|/)\.\.?(/|$))') { throw '回执中的目录无效。' }
+        $directory = $Target
+        foreach ($part in $relative.Split('/')) {
+            $directory = Join-Path $directory $part
+            $item = Get-Item -LiteralPath $directory -Force -ErrorAction Stop
+            if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '回执目录已被替换。' }
+        }
+    }
+    return $checked.Count
 }
 
 $Target = [IO.Path]::GetFullPath($Target).TrimEnd([IO.Path]::DirectorySeparatorChar)
@@ -443,6 +515,7 @@ if ($Operation -eq 'prepare') {
 } elseif ($Operation -eq 'cleanup') {
     $diagnosticStep = 'verifying_previous_file_ownership'
     $transfer = Get-Content -LiteralPath $Receipt -Raw -Encoding UTF8 | ConvertFrom-Json
+    $deleted = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $actual = @(Read-Tree $Source @($transfer.files.path) | Where-Object { !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object { Relative-Path $Source $_.FullName })
     foreach ($entry in $transfer.files) {
         if ($entry.path -notin $actual) { continue }
@@ -451,7 +524,7 @@ if ($Operation -eq 'prepare') {
                 $copy = Open-ReadLocked (Join-Path $Target $entry.destination)
                 try { if ((Stream-Hash $copy) -ne $entry.sha256) { continue } } finally { $copy.Dispose() }
             }
-            Remove-MatchingFile $Source $entry.path $entry.sha256
+            Remove-MatchingFile $Source $entry.path $entry.sha256 $deleted
         } catch { Write-Output '安装期间变化或被占用的文件已保留在旧目录。' }
     }
     Remove-EmptyDirectories $Source $transfer.directories
@@ -465,8 +538,9 @@ if ($Operation -eq 'prepare') {
             [IO.Directory]::Move($Source, $recovery)
             Write-Output ('安装期间变化的文件已保留在 ' + $recovery)
         } catch {
-            if (!(Test-OnlyProgramFiles $Source $transfer.files)) { throw }
+            $failure = $_
             if ($createdPreserved) { [IO.Directory]::Delete($preserved) }
+            if (!(Test-OnlyProgramFiles $Source $transfer.files $deleted)) { throw $failure }
             $retainedBackup = $Source
             Write-Output ('被替换的程序文件仍被占用，已留在 ' + $Source + '，退出相关程序后可删除。')
         }
@@ -489,6 +563,36 @@ if ($Operation -eq 'prepare') {
     Move-TopLevel $Source $Target @()
     if (@(Get-ChildItem -LiteralPath $Source -Force).Count) { throw '程序目录仍有未发布的文件，已保留待核对。' }
     [IO.Directory]::Delete($Source)
+} elseif ($Operation -in @('verify-rollback', 'recover-rollback')) {
+    $diagnosticStep = 'verifying_rolled_back_installation'
+    $parent = Split-Path $Target -Parent
+    $recordName = (Split-Path $Target -Leaf) + '.cage-installation.json'
+    Initialize-VerifiedDeletion
+    $recover = $Operation -eq 'recover-rollback'
+    # Keep the original file handle through verification, archival and completion.
+    $stream = if ($recover) { [CageVerifiedFile]::Open($parent, $recordName) }
+        else { [CageVerifiedFile]::OpenRead($parent, $recordName) }
+    try {
+        $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $true, 4096, $true)
+        try { $record = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+        $count = Confirm-RolledBackInstallation $record $parent
+        if ($recover) {
+            # keepInPlace is an exclusion list, not an inventory. CageData may
+            # live outside the installation. Recovery never traverses or moves it.
+            $diagnosticStep = 'archiving_verified_receipt'
+            $archive = Join-Path $parent ($recordName + '.' + [guid]::NewGuid().ToString('N') + '.bak')
+            $temporary = $archive + '.tmp'
+            $output = [IO.File]::Open($temporary, 'CreateNew', 'Write', 'None')
+            try {
+                try { $stream.Position = 0; $stream.CopyTo($output); $output.Flush($true) } finally { $output.Dispose() }
+                [IO.File]::Move($temporary, $archive)
+            } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+            [CageVerifiedFile]::Delete($stream)
+        } else {
+            Write-Output ("已核对原安装的 {0} 个文件。可将回执改名留档后重试升级。" -f $count)
+        }
+    } finally { $stream.Dispose() }
+    if ($recover -and (Test-Path -LiteralPath (Join-Path $parent $recordName))) { throw '安装回执仍被占用，已保留恢复记录。' }
 } elseif ($Operation -eq 'complete') {
     $diagnosticStep = 'completing_transaction_receipt'
     Complete-Transfer

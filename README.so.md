@@ -26,8 +26,8 @@
 
 Habkan SuperCage wuxuu hal mar ku xaqiijiyaa saddex yool:
 
-- **Xir qaybta khatarta ah, fur awoodda faa’iidada leh.** Marwo Claude waxay si nabad ah ugu fadhiisataa carsaanyadeeda yar gudaha SuperCage, gacanta ayayna u soo taagtaa si ay u qabato shaqada dibadda — iyadoon loo baahnayn in xafiis dhan dib loogu dhiso gudaha Cage.
-- **Iskaashi ka madax-bannaan bulshada open-source iyadoo loo marayo suuqa plugins-ka.** [Suuqa plugins-ka furan (cage-plugins)](https://github.com/larito001/cage-plugins), **plugin = MCP + fidinta**: MCP waxay bixisaa awoodda Claude, fidintuna waxay habaysaa SuperCage. Bulshadu waxay ku biirisaa qalabka iyo boggaga suuqa plugins-ka halkii ay buuxin lahayd liiska issues-ka SuperCage, kooxda SuperCage-na waxay diiradda saartaa xudunta barnaamijka.
+- **Xir qaybta khatarta ah, fur awoodda faa’iidada leh.** Marwo Claude waxay si nabad ah ugu fadhiisataa carsaanyadeeda yar gudaha SuperCage, gacanta ayayna u soo taagtaa si ay u qabato shaqada dibadda — iyadoon loo baahnayn in xafiis dhan dib loogu dhiso gudaha SuperCage.
+- **Iskaashi ka madax-bannaan bulshada open-source iyadoo loo marayo suuqa plugins-ka.** [Suuqa plugins-ka furan (cage-plugins)](https://github.com/larito001/cage-plugins), **plugin = MCP + fidinta**: MCP waxay bixisaa awoodda Claude, fidintuna waxay habaysaa SuperCage. Bulshadu waxay ku biirisaa qalabka iyo boggaga suuqa plugins-ka halkii ay buuxin lahayd liiska issues-ka SuperCage, kooxda Cage-na waxay diiradda saartaa xudunta barnaamijka.
 - **Waafaqsan xeerarka, ammaan, fudud, maxalli ah, qiimo jaban oo hal gujin diyaar ku ah.** Looma baahna in la dayactiro nidaamyo marti oo badan oo adag, looma walwalo in awoodda Claude xaddidanto, mana jiraan kharashyo cloud oo qaali ah ama halis xog — wax walba si qurux badan ayay kombiyuutarkaaga ugu shaqeeyaan.
 
 ## Waan ka daalnay Anthropic
@@ -55,6 +55,7 @@ SuperCage wuxuu terminalka, biraawsarka, tafatiraha, Claude Desktop-ka rasmiga a
 
 ## Maxaad ku samayn kartaa SuperCage
 
+- **Claude Code ka isticmaal terminalka kombiyuutarkaaga (v0.2.2).** `cage login` wuxuu furaa biraawsarka SuperCage si aad u gasho koontadaada Claude. Ku qor `cage claude` galka mashruuca si aad galkaas ula wadaagto SuperCage oo aad kulan ugu bilowdo koontada caadiga ah. Haddii aad koonto u bixisay `sarah`, ku qor `cage sarah` si aad koontadaas u isticmaasho markan oo keliya. Amarka `cage` oo keliya wuxuu muujiyaa caawimada. `cage start` wuxuu gadaal ka bilaabaa adeegga SuperCage iyo mashiinka dalwadda ah ee kombiyuutarkaaga, wuxuuna sugaa ilaa deegaanku diyaar noqdo. `cage up` wuxuu furaa barnaamijka SuperCage ama wuxuu soo hormariyaa daaqaddiisa furan. Si aad SuperCage uga cusboonaysiiso terminalka, socodsii `cage update`. Marka xirmada npm ee v0.2.2 la daabaco, ku rakib `npm install -g super-cage`. [Amarro iyo tusaalooyin](docs/guide/workbench.md#在本机终端使用-claude-code)
 - **Ka shaqee hal daaqad.** Orod Claude Code gudaha terminalka, dib u eeg isbeddelada tifaftiraha, oo isticmaal browserka SuperCage si aad u aragto adeegyada oo aad u soo gasho.
 - **Fur dhammaan awoodaha adigoo adeegsanaya suuqa plugins-ka.** [Suuqa plugins-ka furan (cage-plugins)](https://github.com/larito001/cage-plugins) ee «plugin = MCP + fidinta» wuxuu u ogolaadaa Claude inuu si ammaan ah oo la xakameeyo u adeegsado qalabka kombiyuutarkaaga (shaashadda iyo kiiboodhka/jiirka, faylasha Office, Blender, amarro) kuna daro boggag gaar ah SuperCage iyadoo leh oggolaansho cad iyo xaqiijinta nidaamka. [Hagaha plugins-ka](docs/guide/plugins.md) · [Tilmaanta horumarinta](docs/plugins.md)
 - **Hal deegaan oo fudud dhammaan nidaamyada.** SuperCage wuxuu macOS, Windows iyo Linux ku isticmaalaa isla deegaanka fudud ee Debian 13 isagoon u baahnayn nidaamyo marti oo badan oo adag, isla qalabka iyo isla habka shaqada. [Deegaanka Debian](docs/guide/guest-systems.md)
@@ -71,8 +72,10 @@ SuperCage wuxuu terminalka, biraawsarka, tafatiraha, Claude Desktop-ka rasmiga a
 U dir codsigan wakiilkaaga AI (codex, dsh, workbuddy - malaha maaha Claude Code 😁):
 
 ```markdown
-Soo qaado koodhkii ugu dambeeyay ee https://github.com/larito001/Super-Cage, dhis, xirmo ka samee oo rakib. U habee proxy-ga SuperCage inuu isticmaalo node-ka xx ee Clash-kayga maxalliga ah oo uu ka baxo IP-gayga xx. La soco hawsha oo dhan, si toos ah u sax dhibaatooyinka, haddii loo baahdana issue u gudbi mashruuca si loo wanaajiyo iswaafajinta.
+Soo qaado koodhkii ugu dambeeyay ee https://github.com/larito001/Super-Cage, dhis, xirmo ka samee oo rakib. SuperCage ku soo geli habaynta node-ka aan ku dhoofiyay [jidka faylka]. Haddii aan isticmaalo silsilad proxy, marka hore habee node-ka dhexdhexaadka ah, ka dibna kan bixitaanka. Hubi in IP-ga guud ee bixitaanku yahay [IP-ga la filayo]. La soco hawsha oo dhan, si toos ah u sax dhibaatooyinka, haddii loo baahdana issue u gudbi mashruuca si loo wanaajiyo iswaafajinta.
 ```
+
+Cinwaanka maxalliga ah ee Clash/Mihomo ama sing-box ku qaabilo xiriirrada, sida `127.0.0.1:7890`, looma adeegsan karo node-ka sare. [U soo wareeji silsiladda proxy-ga](docs/guide/network.md#把原客户端的代理链迁到-cage)
 
 Waxa kaliya ee aad u baahan tahay waa barta ugu dambeysa ee wakiil shabakad la isku halayn karo. Mashruucani ma dalacsiinayo bixiye wakiil; Waxaad heli kartaa bixiye laftaada, tusaale ahaan adoo raadiya shabakada qaladka madow.
 
@@ -104,7 +107,7 @@ Marka ugu horreysa dooro goobta kaydinta. Bilow deegaanka SuperCage oo raac raki
 
 ### 3. Fur mashruuc oo maamul Claude
 
-Guji 'Mashruuca Furan' si aad u dooratid galka kombiyuutarka kaaga, fur terminal cusub, oo gal `claude`; dabadeed ogolaw akoonkaaga browserka Cage. Waxaad sidoo kale ku bilaabi kartaa goobta shaqada ee caadiga ah adigoon diyaarin mashruuc. Tallaabooyinka buuxa, eeg [Bilaabidda](docs/getting-started.md).
+Guji 'Mashruuca Furan' si aad u dooratid galka kombiyuutarka kaaga, fur terminal cusub, oo gal `claude`; dabadeed ogolaw akoonkaaga browserka SuperCage. Waxaad sidoo kale ku bilaabi kartaa goobta shaqada ee caadiga ah adigoon diyaarin mashruuc. Tallaabooyinka buuxa, eeg [Bilaabidda](docs/getting-started.md).
 
 ## Fahmo xadkan ka hor intaanad isticmaalin
 
@@ -130,9 +133,9 @@ Si aad u hesho tusmada buuxda, eeg [Tusmada dhokumentiyada](docs/README.md).
 
 Mashruucu si xawli ah ayuu u socdaa. Ku biir kooxda bulshada si aad ula wadaagto jawaab celinta; ilaaliyayaasha bulshada waa la soo dhawaynayaa.
 
-| QQ group · 782087179 | WeChat |
+| QQ group · 710792821 | WeChat |
 | :---: | :---: |
-| <a href="assets/community-qq.png"><img src="assets/community-qq.png" alt="QQ group · 782087179" width="240" /></a> | <a href="www/src/assets/community-wechat.png"><img src="www/src/assets/community-wechat.png" alt="WeChat" width="240" /></a> |
+| <a href="assets/community-qq.png"><img src="assets/community-qq.png" alt="QQ group · 710792821" width="240" /></a> | <a href="www/src/assets/community-wechat.png"><img src="www/src/assets/community-wechat.png" alt="WeChat" width="240" /></a> |
 
 [Telegram](https://t.me/claude_cage)
 
@@ -148,7 +151,7 @@ SuperCage waa mashruuc bulsho oo madax banaan oo aan xidhiidh la lahayn Anthropi
 
 Waad ku mahadsan tahay mashaariicda soo socota ee kartida aasaasiga ah iyo tixraacyada naqshadeynta:
 
-- [agent-vm](https://github.com/sylvinus/agent-vm): aasaaska sare ee Cage.
+- [agent-vm](https://github.com/sylvinus/agent-vm): aasaaska sare ee SuperCage.
 - [Lima](https://github.com/lima-vm/lima): Maareynta mashiinka farsamada ee Linux.
 - [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock): isku xirka mashiinka farsamada.
 - [sshocker](https://github.com/lima-vm/sshocker) iyo [SFTP](https://github.com/pkg/sftp): wadaagista faylka u dhexeeya mashiinka farsamada iyo martigeliyaha.

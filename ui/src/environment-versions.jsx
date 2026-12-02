@@ -220,9 +220,9 @@ export function EnvironmentVersions({ status, onConfirm }) {
           <tbody>
             {toolRows.map(([key, label]) => (
               <tr key={key}>
-                <td>{label}</td>
+                <td>{tr(label)}</td>
                 <td>{data.tools[key]?.current || "—"}</td>
-                <td>{data.tools[key]?.required || "—"}</td>
+                <td>{tr(data.tools[key]?.required || "—")}</td>
               </tr>
             ))}
             {desktop?.installed && (

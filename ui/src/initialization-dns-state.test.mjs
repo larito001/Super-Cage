@@ -7,6 +7,7 @@ import {
   cleanFallbackLines,
   dnsDraftEqual,
   dnsEndpointStatusText,
+  showAlternativeDNSHint,
   dnsHostSummary,
   isInstallDNSFailure,
 } from "./initialization-dns-state.mjs";
@@ -74,6 +75,7 @@ test("dnsEndpointStatusText formats every status and localizes cleanly across al
   const identity = (source, ...values) => formatMessage(source, ...values);
   assert.equal(dnsEndpointStatusText({ status: "ok", addresses: ["151.101.2.132"] }, identity), "可用 · 151.101.2.132");
   assert.equal(dnsEndpointStatusText({ status: "connection", detail: "tls" }, identity), "TLS 握手失败");
+  assert.equal(dnsEndpointStatusText({ status: "connection", detail: "interface" }, identity), "本机网卡无法连接节点");
   assert.equal(dnsEndpointStatusText({ status: "connection", detail: "timeout" }, identity), "连接超时");
   assert.equal(dnsEndpointStatusText({ status: "connection", detail: "connection" }, identity), "连接失败");
   assert.equal(dnsEndpointStatusText({ status: "response", detail: "REFUSED" }, identity), "返回错误 · REFUSED");
@@ -83,6 +85,7 @@ test("dnsEndpointStatusText formats every status and localizes cleanly across al
   const samples = [
     { status: "ok", addresses: ["151.101.2.132"] },
     { status: "connection", detail: "tls" },
+    { status: "connection", detail: "interface" },
     { status: "connection", detail: "timeout" },
     { status: "connection", detail: "connection" },
     { status: "response", detail: "HTTP 503" },
@@ -99,4 +102,13 @@ test("dnsEndpointStatusText formats every status and localizes cleanly across al
       }
     }
   }
+});
+
+test("alternative DNS hint distinguishes two providers failing TLS from node failures", () => {
+  const endpoints = ["1.1.1.1", "8.8.8.8"].map(host => ({host, status: "connection", detail: "tls"}));
+  assert.equal(showAlternativeDNSHint({endpoints}), true);
+  assert.equal(showAlternativeDNSHint({endpoints: endpoints.slice(0, 1)}), false);
+  assert.equal(showAlternativeDNSHint({endpoints, node_failure: "unreachable"}), false);
+  assert.equal(showAlternativeDNSHint({endpoints, ok: true}), false);
+  assert.equal(showAlternativeDNSHint({endpoints: [endpoints[0], {...endpoints[1], detail: "timeout"}]}), false);
 });

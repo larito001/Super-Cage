@@ -15,19 +15,19 @@ import (
 	"strings"
 	"time"
 
-	agentvm "github.com/sylvinus/agent-vm"
-	"github.com/sylvinus/agent-vm/internal/appupdate"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/cli"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/guestprofile"
-	"github.com/sylvinus/agent-vm/internal/host"
-	"github.com/sylvinus/agent-vm/internal/hostproxy"
-	"github.com/sylvinus/agent-vm/internal/limaembed"
-	"github.com/sylvinus/agent-vm/internal/managedproxy"
-	"github.com/sylvinus/agent-vm/internal/uilocale"
-	"github.com/sylvinus/agent-vm/internal/workbench"
+	agentvm "github.com/Lee-xeo/Claude-Cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/appupdate"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/cli"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/limaembed"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/uilocale"
+	"github.com/Lee-xeo/Claude-Cage/internal/workbench"
 	"io"
 	"os/signal"
 	"runtime/debug"
@@ -37,9 +37,30 @@ import (
 
 const help = `SuperCage — local isolated Claude development
 
+cage               Show this command overview
+cage claude [args...]   Run Claude Code with the default account in the current
+                   project. Pass Claude prompts, options and subcommands directly.
+                   git diff | cage claude -p "Review this diff" --output-format json
+cage <name> [args...]   Use the named SuperCage account for this invocation.
+                   Example: cage sarah -p "Review this project"
+                   Project invocations share the current folder automatically.
+cage start         Start SuperCage in the background and wait for its local environment
+                   --reset re-clones the VM; files and logins on its disk are lost
+cage status        Show the state of the background service and the environment
+cage account list  Show account numbers, stable IDs, names, Claude emails and status
+cage account use SELECTOR|auto    Select a default CLI account or use workbench scheduling
+cage account run SELECTOR [--] ARGS   Use an account just for this invocation
+cage account rename SELECTOR NAME     Change the local name used by cage <name>
+cage restart       Restart the local SuperCage service and environment using the existing disk
+                   Running tasks are interrupted.
+cage update [--check] [--yes]   Update the installed SuperCage application
+                   --check only checks for a release. --yes confirms installation.
+                   Save your work and run cage stop yourself if the environment is in use.
+cage update-tools  Update the tools installed inside the environment
+cage install-cli   Install the terminal command for this user
 cage desktop       Open the unified SuperCage workbench (desktop launcher)
 cage agent         Discover and use the versioned, JSON-only external Agent interface
-cage serve         Run its private localhost control service
+cage serve         Run the private localhost control service in the foreground
 cage server-entry --json  Issue a private SSH remote connection entry
 cage container-configure --json  Configure a Linux container from JSON stdin
 cage init          Create a private profile; add and select nodes in SuperCage settings
@@ -48,10 +69,9 @@ cage guest-os --json  Check host prerequisites for a same-system guest
 cage proxy-start   Start SuperCage's bundled proxy core with the applied node
 cage proxy-stop    Stop SuperCage's core and close external networking
 cage setup         Build the isolated base VM through the specified proxy
-cage up            Start the shared SuperCage environment, editor and browser
-                   --reset re-clones the VM; files and logins on its disk are lost
-cage login         Start cage services, then Claude's login flow inside the VM
-                   --reset re-clones the VM; files and logins on its disk are lost
+cage up            Open or bring forward the SuperCage desktop window
+cage login         Sign in to your Claude account in SuperCage's browser for Claude Code
+                   --reset re-clones the VM before Claude sign-in; files and logins on its disk are lost
 cage access        Inspect legacy viewer credentials (diagnostics only)
 cage shell         Open a shell in the shared environment
 cage run COMMAND   Execute a command in the shared environment: from the current
@@ -60,11 +80,9 @@ cage run COMMAND   Execute a command in the shared environment: from the current
                    --here requires the current directory (asks before sharing
                    it on a terminal, fails otherwise); --workdir DIR runs from
                    DIR in the environment
-cage claude        Run Claude Code in the shared environment
 cage agy           Run Antigravity CLI in the shared environment
 cage codex         Run Codex CLI in the shared environment
-cage stop          Stop the shared SuperCage environment and its proxy core
-                   --keep-proxy keeps the core running for an environment restart
+cage stop          Stop the local environment, its tasks, proxy and background service
 cage list          List this cage profile's VMs
 cage doctor        Diagnose the VM
 cage diagnostics --json PATH.zip   Export a redacted diagnostic bundle
@@ -73,7 +91,7 @@ cage licenses      Print third-party license notices
 
 Configuration: ~/.super-cage/config.json (override SUPER_CAGE_CONFIG).
 Each configuration directory is an independent cage profile.
-Only explicitly opened project folders are shared. No host Claude credentials are imported.
+Project commands share their current folder. Management commands do not.
 `
 
 func main() {
@@ -96,27 +114,48 @@ func run() int {
 	// configured to relax agent-vm's protections.
 	for _, name := range []string{
 		"AGENT_VM_UNSAFE_OPEN_NETWORK",
-		"AGENT_VM_UNSAFE_WRITABLE_GIT",
 		"AGENT_VM_UNSAFE_DISABLE_SECURITY_PROMPTS",
 	} {
 		os.Unsetenv(name)
 	}
 	// The shared commands otherwise name agent-vm and suggest its installer.
 	cli.Command = "super-cage"
-	cli.UpdateHint = "update SuperCage from the app, or with the installer or package that installed it"
+	cli.UpdateHint = "run 'cage update' to update SuperCage"
 	// --reset deletes the environment's disk with the user's files and logins.
 	cli.StaleBaseHint = "提示：SuperCage 的基础镜像比当前环境新。当前环境的磁盘会保留，不需要重建；请在 SuperCage 的“设置 > 环境与恢复”中更新环境组件或环境工具，也可以运行 cage update-tools。"
-	args := os.Args[1:]
-	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
+	args, namedAccount, err := cageArgs(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
 		fmt.Print(help)
 		return 0
 	}
-	if text, ok := subcommandHelp(args); ok {
-		fmt.Print(text)
-		return 0
+	if !namedAccount {
+		if text, ok := subcommandHelp(args); ok {
+			fmt.Print(text)
+			return 0
+		}
+	}
+	var updateOptions hostUpdateOptions
+	if args[0] == "update" {
+		var err error
+		updateOptions, err = parseHostUpdateArgs(args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+	}
+	if args[0] == "up" && len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "Usage: cage up")
+		if slices.Contains(args[1:], "--reset") {
+			fmt.Fprintln(os.Stderr, "To rebuild the VM, use cage start --reset. Files and logins on its disk will be lost.")
+		}
+		return 2
 	}
 	var startArgs []string
-	if args[0] == "up" || args[0] == "login" {
+	if args[0] == "start" || args[0] == "login" || args[0] == "vm-start" {
 		var err error
 		startArgs, err = cli.StartArgs(args[1:])
 		if err != nil {
@@ -166,9 +205,21 @@ func run() int {
 		home, _ := os.UserHomeDir()
 		path = filepath.Join(home, ".super-cage", "config.json")
 	}
-	path, err := filepath.Abs(path)
+	path, err = filepath.Abs(path)
 	if err != nil {
 		return fail(err)
+	}
+	if args[0] == "update" {
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		if err := runHostUpdate(ctx, path, updateOptions, os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, workbench.HostCLIDiagnostic(err.Error()))
+			if ctx.Err() != nil {
+				return 130
+			}
+			return 1
+		}
+		return 0
 	}
 	if args[0] == "interface-language" {
 		if len(args) == 3 && args[1] == "--seed-windows-id" {
@@ -195,6 +246,39 @@ func run() int {
 	}
 	if err := host.ConfigureWindowsRuntime(); err != nil {
 		return fail(err)
+	}
+	if args[0] == "install-cli" {
+		if len(args) != 1 {
+			return fail(errors.New("usage: cage install-cli"))
+		}
+		return installTerminalCommand()
+	}
+	if namedAccount || slices.Contains([]string{"claude", "account", "start", "up", "status", "restart", "login"}, args[0]) || args[0] == "stop" && len(args) == 1 {
+		action := args[0]
+		parameters := args[1:]
+		if namedAccount {
+			action, parameters = "run-by-name", args
+		} else if action == "claude" {
+			action = "run"
+		} else if action != "account" && action != "start" && action != "login" && len(args) != 1 {
+			return fail(fmt.Errorf("usage: cage %s", action))
+		}
+		ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer cancel()
+		code, err := workbench.HostCLI(ctx, path, action, parameters, os.Stdin, os.Stdout, os.Stderr)
+		if err != nil {
+			if ctx.Err() != nil {
+				return 130
+			}
+			fmt.Fprintln(os.Stderr, workbench.HostCLIDiagnostic(err.Error()))
+			return code
+		}
+		return code
+	}
+	// The controller boots or synchronizes its guest through this private
+	// subprocess. The public "up" command only opens the native desktop.
+	if args[0] == "vm-start" {
+		args[0] = "up"
 	}
 	store := diagnostics.New(filepath.Dir(path))
 	diagnostics.SetDefault(store)
@@ -564,7 +648,7 @@ func run() int {
 		return 0
 	}
 	if args[0] == "run" {
-		// Before the switch to the environment directory below.
+		// Resolve the guest workdir from the caller before selecting the VM.
 		here, hereErr := os.Getwd()
 		if args, err = followRunDirectory(path, args, here, hereErr, os.Stderr, terminalConfirm(os.Stdin, os.Stderr)); err != nil {
 			return fail(err)
@@ -577,13 +661,19 @@ func run() int {
 		return 0
 	}
 	// Every SuperCage operation targets this profile's one persistent environment.
+	var runVMDir string
 	switch args[0] {
 	case "up", "login", "shell", "run", "claude", "agy", "codex", "stop", "doctor", "access", "name":
 		directory := cage.EnvironmentDir(filepath.Dir(path))
 		if err := os.MkdirAll(directory, 0700); err != nil {
 			return fail(err)
 		}
-		if err := os.Chdir(directory); err != nil {
+		if args[0] == "run" {
+			runVMDir, err = runEnvironmentDir(directory)
+			if err != nil {
+				return fail(err)
+			}
+		} else if err := os.Chdir(directory); err != nil {
 			return fail(err)
 		}
 	}
@@ -644,8 +734,8 @@ func run() int {
 		}
 		args = append([]string{"setup", "--memory", fmt.Sprint(memory), "--cpus", fmt.Sprint(cpus), "--disk", fmt.Sprint(disk), "--preinstall=node,python,chromium,gh,claude,agy,codex,code-server"}, requireWorkbenchTools(args[1:])...)
 	}
-	if args[0] == "up" || args[0] == "login" {
-		return startEnvironment(args[0], startArgs, cli.Stdio(), cli.Main, func() error {
+	if args[0] == "up" {
+		return startEnvironment(startArgs, cli.Stdio(), cli.Main, func() error {
 			return workbench.StartGuestServices(context.Background(), path, os.Stdout, os.Stderr)
 		})
 	}
@@ -668,7 +758,7 @@ func run() int {
 	if args[0] == "run" || args[0] == "shell" || args[0] == "claude" || args[0] == "agy" || args[0] == "codex" {
 		warnClosedNetwork(path, os.Stderr)
 	}
-	return cli.Main(args, cli.Stdio())
+	return cli.MainInVMDir(args, cli.Stdio(), runVMDir)
 }
 
 func containerInstallScript(kind string) (string, error) {
@@ -698,7 +788,7 @@ func runGuestServiceStart(script string, stdio cli.IO, invoke func([]string, cli
 	return invoke([]string{"run", "bash", "-s"}, stdio)
 }
 
-func startEnvironment(command string, args []string, stdio cli.IO, invoke func([]string, cli.IO) int, startServices func() error) int {
+func startEnvironment(args []string, stdio cli.IO, invoke func([]string, cli.IO) int, startServices func() error) int {
 	// startServices immediately applies EnvironmentScript inside StartScript;
 	// skip the redundant SSH pass at the tail of cli boot.
 	prevSkip, hadSkip := os.LookupEnv(cage.SkipBootEnvironmentEnv)
@@ -715,10 +805,7 @@ func startEnvironment(command string, args []string, stdio cli.IO, invoke func([
 	if err := startServices(); err != nil {
 		return fail(err)
 	}
-	fmt.Fprintln(stdio.Stdout, "SuperCage local services are ready. Open SuperCage, run cage desktop or run 'cage agent call network.check --wait 5m' to complete the required network checks. External networking stays closed until the workbench approves this VM; no local access password is required.")
-	if command == "login" {
-		return invoke([]string{"run", "--tty", "bash", "-lc", "source /etc/profile.d/claude-cage.sh; exec claude auth login"}, stdio)
-	}
+	fmt.Fprintln(stdio.Stdout, "SuperCage local services are ready. External networking requires workbench verification.")
 	return 0
 }
 
@@ -774,7 +861,7 @@ func subcommandHelp(args []string) (string, bool) {
 	if len(args) < 2 || args[1] != "--help" && args[1] != "-h" || helpPassthrough[args[0]] {
 		return "", false
 	}
-	if (args[0] == "up" || args[0] == "login") && len(args) != 2 {
+	if len(args) != 2 && slices.Contains([]string{"start", "up", "login", "update"}, args[0]) {
 		return "", false
 	}
 	var lines []string
@@ -841,11 +928,13 @@ func relay(configPath, kind string) int {
 		return 2
 	}
 	configureRelayCommand(cmd)
-	cmd.Env = append(os.Environ(), cage.ConfigEnv+"="+configPath)
+	cmd.Env = relayEnv(kind, configPath, os.Environ())
 	store := diagnostics.New(filepath.Dir(configPath))
-	out := store.Stream(source, "info")
+	out, stderr := store.Stream(source, "info"), store.Stream(source, "error")
+	if kind == "proxy" {
+		out, stderr = managedproxy.CoreLogStream(store, filepath.Dir(configPath), "info"), managedproxy.CoreLogStream(store, filepath.Dir(configPath), "error")
+	}
 	defer out.Close()
-	stderr := store.Stream(source, "error")
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = out, stderr
 	if err := cmd.Start(); err != nil {
@@ -881,6 +970,15 @@ func relay(configPath, kind string) int {
 	}
 	diagnostics.Log("info", source, "process exited normally")
 	return 0
+}
+
+// The relay runs before the host proxy variables are cleared for VM
+// operations, so the proxy core would otherwise inherit them.
+func relayEnv(kind, configPath string, env []string) []string {
+	if kind == "proxy" {
+		env = managedproxy.WithoutHostProxyEnv(env)
+	}
+	return append(env, cage.ConfigEnv+"="+configPath)
 }
 
 func expectedRelayStop(err error, forwarded os.Signal) bool {

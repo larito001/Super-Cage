@@ -187,6 +187,117 @@ def remove_toml_server(path, name):
     return write_private(path, updated, path.stat().st_mode & 0o777)
 
 
+def settings_files(home):
+    files = [home / ".claude" / "settings.json"]
+    accounts = home / ".local/share/cage/claude-accounts"
+    files += [d / "settings.json" for d in sorted(accounts.glob("*/config")) if d.is_dir()]
+    desktops = home / ".local/share/desktop-profiles"
+    files += [d / "settings.json" for d in sorted(desktops.glob("*/code")) if d.is_dir()]
+    return files
+
+
+def host_mode_state_file(home):
+    return home / ".config/mcp-relay/host-mode.json"
+
+
+def read_managed_bash_paths(state_path):
+    try:
+        data = json.loads(state_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get("managed"), list):
+        return []
+    return [p for p in data["managed"] if isinstance(p, str) and p]
+
+
+def add_bash_deny(path, already_managed):
+    """Adds 'Bash' to permissions.deny unless the user already configured it.
+
+    Returns (owned_by_us, changed).
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    except ValueError:
+        return already_managed, False
+    if not isinstance(data, dict):
+        return already_managed, False
+    perms = data.get("permissions")
+    if perms is None:
+        perms = {}
+    if not isinstance(perms, dict):
+        return already_managed, False
+    deny = perms.get("deny")
+    if deny is None:
+        deny = []
+    if not isinstance(deny, list):
+        return already_managed, False
+    if "Bash" in deny:
+        return already_managed, False
+    deny = list(deny) + ["Bash"]
+    perms = dict(perms)
+    perms["deny"] = deny
+    data = dict(data)
+    data["permissions"] = perms
+    mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+    return True, write_private(path, json.dumps(data, indent=2), mode)
+
+
+def remove_bash_deny(path):
+    """Removes 'Bash' from permissions.deny for a file previously updated by us."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    perms = data.get("permissions")
+    if not isinstance(perms, dict):
+        return False
+    deny = perms.get("deny")
+    if not isinstance(deny, list) or "Bash" not in deny:
+        return False
+    new_deny = [item for item in deny if item != "Bash"]
+    perms = dict(perms)
+    if new_deny:
+        perms["deny"] = new_deny
+    else:
+        perms.pop("deny", None)
+    data = dict(data)
+    if perms:
+        data["permissions"] = perms
+    else:
+        data.pop("permissions", None)
+    mode = path.stat().st_mode & 0o777
+    return write_private(path, json.dumps(data, indent=2), mode)
+
+
+def sync_host_mode(home, enabled):
+    state_path = host_mode_state_file(home)
+    previous = set(read_managed_bash_paths(state_path))
+    if enabled:
+        managed = set(previous)
+        for path in settings_files(home):
+            key = str(path)
+            owned, _ = add_bash_deny(path, key in previous)
+            if owned:
+                managed.add(key)
+        if managed:
+            write_private(state_path, json.dumps({"managed": sorted(managed)}, indent=2), 0o600)
+        return
+    for raw in sorted(previous):
+        remove_bash_deny(Path(raw))
+    try:
+        state_path.unlink()
+    except FileNotFoundError:
+        pass
+    try:
+        state_path.parent.rmdir()
+    except OSError:
+        pass
+
+
 def relay_files(home, name, client=""):
     suffix = f"-{client}" if client else ""
     return home / ".local/share/mcp-relay/relay.py", home / ".config/mcp-relay" / (name + suffix + ".json")
@@ -223,7 +334,7 @@ def _cleanup_unused_relay(home, name, active_relay):
             pass
 
 
-def configure(home, name, entry, relay, providers=None, client_tokens=None):
+def configure(home, name, entry, relay, providers=None, client_tokens=None, host_mode=False):
     enabled = {"claude": True, "antigravity": True, "codex": True}
     if isinstance(providers, dict):
         for key in enabled:
@@ -250,6 +361,7 @@ def configure(home, name, entry, relay, providers=None, client_tokens=None):
     else:
         for file in profile_files(home):
             remove_server(file, name, ours_http)
+    sync_host_mode(home, bool(host_mode and enabled["claude"]))
 
     program, shared_endpoint = relay_files(home, name)
     known_endpoints = _all_relay_endpoints(home, name)
@@ -326,6 +438,7 @@ def unconfigure(home, name, entry):
     """Takes back what configure wrote, leaving the user's own servers."""
     for file in profile_files(home):
         remove_server(file, name, lambda current: isinstance(current, dict) and current.get("url") == entry["url"])
+    sync_host_mode(home, False)
     program, _ = relay_files(home, name)
     known_endpoints = _all_relay_endpoints(home, name)
     ours_relay = (
@@ -352,4 +465,4 @@ if __name__ == "__main__":
         parsed_providers = json.loads(raw_providers) if isinstance(raw_providers, str) else None
         raw_tokens = globals().get("CLIENT_TOKENS")
         parsed_tokens = json.loads(raw_tokens) if isinstance(raw_tokens, str) else None
-        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, parsed_providers, parsed_tokens)  # noqa: F821
+        configure(Path.home(), sys.argv[1], json.loads(ENTRY), RELAY, parsed_providers, parsed_tokens, bool(globals().get("HOST_MODE", False)))  # noqa: F821

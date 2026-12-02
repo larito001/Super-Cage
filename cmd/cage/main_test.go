@@ -15,10 +15,10 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/cli"
-	"github.com/sylvinus/agent-vm/internal/managedproxy"
-	"github.com/sylvinus/agent-vm/internal/version"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/cli"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 func TestEntryDropsInheritedUnsafeSwitchesBeforeDispatch(t *testing.T) {
@@ -26,7 +26,6 @@ func TestEntryDropsInheritedUnsafeSwitchesBeforeDispatch(t *testing.T) {
 	// Git configuration changes, or access to the user's SuperCage profile.
 	unsafe := []string{
 		"AGENT_VM_UNSAFE_OPEN_NETWORK",
-		"AGENT_VM_UNSAFE_WRITABLE_GIT",
 		"AGENT_VM_UNSAFE_DISABLE_SECURITY_PROMPTS",
 	}
 	for _, name := range unsafe {
@@ -113,12 +112,20 @@ func TestStatelessCommandsNeedNoProfile(t *testing.T) {
 		wantStderr string
 	}{
 		{name: "help", args: []string{"help"}, wantStdout: "SuperCage"},
+		{name: "bare command", wantStdout: "cage <name> [args...]"},
+		{name: "implicit print", args: []string{"-p", "hello"}, wantCode: 2, wantStderr: "cage claude"},
+		{name: "implicit multiword prompt", args: []string{"review my changes"}, wantCode: 2, wantStderr: "cage claude"},
+		{name: "empty account name", args: []string{"", "hello"}, wantCode: 2, wantStderr: "cage claude"},
+		{name: "reserved auto", args: []string{"auto", "--help"}, wantCode: 2, wantStderr: "cage <名称>"},
 		{name: "short help", args: []string{"-h"}, wantStdout: "SuperCage"},
 		{name: "version", args: []string{"version"}, wantStdout: version.Version},
 		{name: "long version", args: []string{"--version"}, wantStdout: version.Version},
 		{name: "short version", args: []string{"-V"}, wantStdout: version.Version},
 		{name: "version gate met", args: []string{"version", "--min", "0.0.0"}},
-		{name: "version gate missed", args: []string{"version", "--min", "99.0.0"}, wantCode: 1, wantStderr: "Update it:  update SuperCage"},
+		{name: "version gate missed", args: []string{"version", "--min", "99.0.0"}, wantCode: 1, wantStderr: "run 'cage update'"},
+		{name: "update help", args: []string{"update", "--help"}, wantStdout: "cage update [--check] [--yes]"},
+		{name: "update takes no package path", args: []string{"update", "/tmp/custom-installer"}, wantCode: 2, wantStderr: "Usage: cage update"},
+		{name: "update help with extra args", args: []string{"update", "--help", "x"}, wantCode: 2, wantStderr: "Usage: cage update"},
 		{name: "licenses", args: []string{"licenses"}, wantStdout: "MIT License"},
 		{name: "licenses usage", args: []string{"licenses", "x"}, wantCode: 2, wantStderr: "Usage: super-cage licenses"},
 	}
@@ -285,7 +292,7 @@ func TestStartEnvironmentSkipsDuplicateBootEnvDuringInvokeOnly(t *testing.T) {
 
 	invokeSawSkip := ""
 	servicesSawSkip := "not-run"
-	code := startEnvironment("up", []string{"up"}, cli.IO{Stdout: io.Discard, Stderr: io.Discard},
+	code := startEnvironment([]string{"up"}, cli.IO{Stdout: io.Discard, Stderr: io.Discard},
 		func(_ []string, _ cli.IO) int {
 			invokeSawSkip = os.Getenv(cage.SkipBootEnvironmentEnv)
 			return 0

@@ -3,6 +3,7 @@ package managedproxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -79,6 +80,13 @@ func TestHelperPreflightCore(t *testing.T) {
 		os.Exit(7)
 	}
 	defer ln.Close()
+	if mode != "control-only" {
+		mixed, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", cfg.MixedPort))
+		if err != nil {
+			os.Exit(8)
+		}
+		defer mixed.Close()
+	}
 	selected := ""
 	for _, g := range cfg.ProxyGroups {
 		if g.Name == Group && len(g.Proxies) > 0 {
@@ -212,15 +220,46 @@ func TestStartPreflightUsesCandidateDNSAndIsolatesFromActiveProxy(t *testing.T) 
 		t.Fatalf("saved sources.json mutated: %+v %v", reloaded.BootstrapDNS, err)
 	}
 
+	// The work directory is private, owned by this live process, and survives
+	// a sweep until Close removes it.
+	workDirs, _ := filepath.Glob(filepath.Join(Dir(profile), preflightDirPrefix+"*"))
+	if len(workDirs) != 1 {
+		t.Fatalf("preflight work dirs=%v", workDirs)
+	}
+	if _, ok := readPreflightRecord(workDirs[0]); !ok {
+		t.Fatal("preflight core record missing")
+	}
+	if err := sweepPreflight(Dir(profile), func(preflightCoreRecord) error { t.Fatal("live preflight swept"); return nil }); err != nil || !exists(workDirs[0]) {
+		t.Fatalf("live preflight swept: %v", err)
+	}
+
 	// Closing stops the helper process and removes the temporary socket directory.
 	sockDir := filepath.Dir(captured.Socket)
 	preflight.Close()
 	preflight.Close() // idempotent
+	if exists(workDirs[0]) {
+		t.Fatal("preflight work dir left behind after Close")
+	}
 	if _, err := os.Stat(captured.Socket); !os.IsNotExist(err) {
 		t.Fatalf("preflight socket left behind after Close: %v", err)
 	}
 	if _, err := os.Stat(sockDir); !os.IsNotExist(err) {
 		t.Fatalf("preflight socket dir left behind after Close: %v", err)
+	}
+
+	// The controller may report its mixed port after the actual listener closed.
+	if err := os.WriteFile(modeFile, []byte("control-only"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	unready, err := StartPreflight(ctx, profile, candidate)
+	if unready != nil {
+		unready.Close()
+		t.Fatal("returned a candidate endpoint without a listening proxy")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("control-only proxy: %v", err)
 	}
 
 	// Validation failure cleans up and returns the standard validation error.

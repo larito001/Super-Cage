@@ -35,6 +35,15 @@ function Resolve-WindowsBuildDirectory {
     return $resolved
 }
 
+# Returns the file system of a drive-letter path, or nothing for UNC paths and
+# drives that cannot be queried.
+function Get-WindowsBuildFileSystem {
+    param([string]$Directory)
+    $root = [IO.Path]::GetPathRoot($Directory)
+    if (-not $root -or $root.StartsWith('\\')) { return $null }
+    try { return [IO.DriveInfo]::new($root).DriveFormat } catch { return $null }
+}
+
 function Assert-WindowsWorkbenchTestBase {
     param([string]$Directory = (Get-WindowsWorkbenchTestBase -WorkbenchProfile))
     if (-not $IsWindows) { return }
@@ -47,6 +56,39 @@ function Assert-WindowsWorkbenchTestBase {
         if ($path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'The workbench smoke test directory resolves inside AppData or another private configuration directory. Set RUNNER_TEMP to a writable local directory outside it, such as D:\SuperCageBuildTemp.'
         }
+    }
+    # Cage rejects private records that are not owned by the current user, and
+    # FAT-family volumes store no owner or ACL, so the workbench never starts
+    # and acceptance only ends at its timeout.
+    $fileSystem = Get-WindowsBuildFileSystem $path
+    if ($fileSystem -in @('exFAT', 'FAT', 'FAT32')) {
+        throw "The workbench smoke test directory is on a $fileSystem volume, which cannot keep the owner and permissions Cage requires for its private files. Set RUNNER_TEMP to a writable local directory on an NTFS volume outside AppData, such as C:\CageBuildTemp."
+    }
+}
+
+function Get-WindowsNonInteractiveSessionText {
+    param(
+        [int]$SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId,
+        [bool]$UserInteractive = [Environment]::UserInteractive
+    )
+    # WebView2 cannot create the smoke window without a visible window
+    # station; Win32-OpenSSH and services run in session 0 and fail late with
+    # 0x80070578 (invalid window handle).
+    if ($SessionId -eq 0) { return '当前在会话 0（SSH / 服务）中运行' }
+    if (-not $UserInteractive) { return "当前进程在会话 $SessionId 中没有可见的交互式桌面" }
+    return $null
+}
+
+function Assert-WindowsInteractiveDesktop {
+    param(
+        [int]$SessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId,
+        [bool]$UserInteractive = [Environment]::UserInteractive,
+        [bool]$Windows = $IsWindows
+    )
+    if (-not $Windows) { return }
+    $session = Get-WindowsNonInteractiveSessionText -SessionId $SessionId -UserInteractive $UserInteractive
+    if ($session) {
+        throw "工作台自检需要已登录用户的交互式桌面；$session。请在桌面会话中运行，或用交互式登录的一次性计划任务运行构建与打包。参见 docs/windows.md#windows-源码构建。"
     }
 }
 
@@ -93,7 +135,9 @@ function Invoke-InIsolatedTestTemp {
     param([Parameter(Mandatory)][scriptblock]$Checks)
     # Windows' default temp is inside AppData, which must remain protected
     # against project sharing. Put test projects in the runner's own temp.
-    $directory = Join-Path (Get-WindowsWorkbenchTestBase) ('cage-go-tests-' + [guid]::NewGuid().ToString('N'))
+    # Keep the name short: Lima's socket paths under a test's temp directory
+    # must fit in 107 characters, as they do under /tmp on Linux and macOS.
+    $directory = Join-Path (Get-WindowsWorkbenchTestBase) ('gt-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $directory | Out-Null
     $savedTemp = $env:TEMP; $savedTmp = $env:TMP
     try {
@@ -186,7 +230,11 @@ function Assert-WindowsWorkbenchReport {
     Write-Host ('SuperCage smoke diagnostic: ' + ($safe | ConvertTo-Json -Depth 6 -Compress))
     if ($failed) {
         $reason = $safe['controllerError'] ?? $safe.nativeStatus
-        throw "SuperCage workbench/bridge acceptance failed ($ExitCode), phase $($safe.phase): $reason. Diagnostics: $Report"
+        $hint = ''
+        if ($safe.nativeStatus -match '(?i)0x80070578') {
+            $hint = ' 0x80070578 表示无法创建工作台窗口，常见于会话 0（SSH / 服务）等非交互会话；工作台自检需要已登录用户的交互式桌面。参见 docs/windows.md#windows-源码构建。'
+        }
+        throw "SuperCage workbench/bridge acceptance failed ($ExitCode), phase $($safe.phase): $reason. Diagnostics: $Report$hint"
     }
 }
 
@@ -279,11 +327,87 @@ function Get-BuildCommand {
     if (-not $Optional) { throw "Missing build tool: $($Names -join ' or ')" }
 }
 
+function Get-WindowsRepositoryLinks {
+    param([Parameter(Mandatory)][string]$Repository)
+    $Repository = [IO.Path]::GetFullPath($Repository).TrimEnd('\', '/')
+    $git = Get-BuildCommand @('git') -Optional
+    # Source archives have no index; their archiver already expanded the links.
+    if (-not $git -or -not (Test-Path -LiteralPath (Join-Path $Repository '.git'))) { return }
+    $targets = [ordered]@{}
+    foreach ($entry in (((& $git -C $Repository ls-files -s -z) -join '') -split "`0")) {
+        if ($entry -notmatch '^120000 ([0-9a-f]+) \d+\t(.+)$') { continue }
+        $path, $blob = $Matches[2], $Matches[1]
+        $targets[$path] = (& $git -C $Repository cat-file blob $blob) -join "`n"
+    }
+    $prefix = $Repository + [IO.Path]::DirectorySeparatorChar
+    foreach ($path in $targets.Keys) {
+        # Follow links to links, so a restored hard link gets the real content.
+        $current = $path
+        $seen = @{}
+        while ($targets.Contains($current)) {
+            if ($seen.ContainsKey($current)) { throw "Repository link cycle at $path." }
+            $seen[$current] = $true
+            $full = [IO.Path]::GetFullPath((Join-Path (Split-Path (Join-Path $Repository $current) -Parent) $targets[$current]))
+            if (-not $full.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { throw "Repository link points outside the checkout: $path." }
+            $current = $full.Substring($prefix.Length) -replace '\\', '/'
+        }
+        [pscustomobject]@{
+            Path = $path
+            Target = $targets[$path]
+            Source = Join-Path $Repository $path
+            Destination = Join-Path $Repository $current
+        }
+    }
+}
+
+function Test-WindowsRepositoryLink {
+    param([Parameter(Mandatory)]$Link)
+    $item = Get-Item -LiteralPath $Link.Source -Force -ErrorAction SilentlyContinue
+    $target = Get-Item -LiteralPath $Link.Destination -Force -ErrorAction SilentlyContinue
+    if (-not $item -or -not $target) { return $false }
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        $resolved = $item.ResolveLinkTarget($true)
+        $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+        return $null -ne $resolved -and $resolved.Exists -and $resolved.FullName.Equals($target.FullName, $comparison)
+    }
+    # A hard link, or a copy, is usable only while it matches the target.
+    # Git replaces an updated target with a new file, leaving old hard links stale.
+    if ($item -isnot [IO.FileInfo] -or $target -isnot [IO.FileInfo]) { return $false }
+    return (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $target.FullName -Algorithm SHA256).Hash
+}
+
+function Assert-WindowsRepositoryLinks {
+    param([Parameter(Mandatory)][string]$Repository)
+    $broken = @(Get-WindowsRepositoryLinks $Repository | Where-Object { -not (Test-WindowsRepositoryLink $_) })
+    if ($broken.Count -eq 0) { return }
+    $examples = @($broken | Select-Object -First 3 | ForEach-Object { $_.Path }) -join ', '
+    throw ("$($broken.Count) Git symbolic links in the checkout do not match their targets, for example $examples. " +
+        'Without symbolic link support Git writes them as text files that contain only the target path, and the Lima templates would be built incorrectly. ' +
+        'Run .\scripts\link-windows.ps1 to restore them with hard links, which needs no administrator rights, or enable Windows Developer Mode and clone again with git clone -c core.symlinks=true. ' +
+        'See docs/windows.md#windows-源码构建.')
+}
+
 function Publish-WindowsCacheFile {
     param([string]$Candidate, [string]$Path)
     # Another build may have published a verified copy while this one downloaded.
     try { [IO.File]::Move($Candidate, $Path) }
     catch [IO.IOException] { if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { throw } }
+}
+
+function Resolve-GitHubMirrorUrl {
+    param([string]$Uri, [string]$Mirror = $env:CAGE_GITHUB_MIRROR)
+    # Same rule as resolveArtifactURL in fetch-build-artifact.mjs; callers still
+    # verify the pinned checksum, so the mirror only changes where bytes come from.
+    $parsed = [Uri]$Uri
+    if ($parsed.Scheme -ne 'https') { throw 'Build downloads must use HTTPS.' }
+    $prefix = "$Mirror".Trim()
+    if (-not $prefix -or $parsed.Host -notin @('github.com', 'raw.githubusercontent.com')) { return $Uri }
+    $mirrorUri = $null
+    if (-not [Uri]::TryCreate($prefix, [UriKind]::Absolute, [ref]$mirrorUri) -or $mirrorUri.Scheme -ne 'https' -or
+        $mirrorUri.UserInfo -or $mirrorUri.Query -or $mirrorUri.Fragment) {
+        throw 'CAGE_GITHUB_MIRROR must be an HTTPS URL without credentials, query, or fragment.'
+    }
+    return $prefix.TrimEnd('/') + '/' + $Uri
 }
 
 function Get-VerifiedDependency {
@@ -306,12 +430,13 @@ function Get-VerifiedDependency {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
         New-Item -ItemType Directory -Path $Cache -Force | Out-Null
         $partial = "$path.partial-$([guid]::NewGuid().ToString('N'))"
+        $downloadUrl = Resolve-GitHubMirrorUrl $Dependency.url
         try {
             # Release hosts and CDNs drop connections now and then. Retry the
             # transfer; the checksum below still decides what is accepted.
             for ($attempt = 1; ; $attempt++) {
                 try {
-                    Invoke-WebRequest -Uri $Dependency.url -OutFile $partial -TimeoutSec 900 -MaximumRedirection 5
+                    Invoke-WebRequest -Uri $downloadUrl -OutFile $partial -TimeoutSec 900 -MaximumRedirection 5
                     break
                 } catch {
                     if ($attempt -ge 4) { throw }
@@ -351,9 +476,10 @@ function Expand-BuildArchive {
 function Save-ReleaseSourceTar {
     param([string]$Uri, [string]$Tar)
     if ($Uri -notlike 'https://*') { throw 'Source archive downloads must use HTTPS.' }
+    $downloadUrl = Resolve-GitHubMirrorUrl $Uri
     $gzip = "$Tar.gz"
     try {
-        Invoke-WebRequest -Uri $Uri -OutFile $gzip -TimeoutSec 120 -MaximumRedirection 5 -ErrorAction Stop
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $gzip -TimeoutSec 120 -MaximumRedirection 5 -ErrorAction Stop
     } catch {
         Write-Warning "Release source download failed. Falling back to Git: $($_.Exception.Message)"
         return $false
@@ -409,6 +535,24 @@ function Get-VerifiedGitArchive {
     return $archive
 }
 
+function Get-WindowsCompilerPreflightError {
+    param([string]$LogPath, [int]$ExitCode, [string]$MsysDirectory, [string]$SystemDirectory, [bool]$SystemZlib)
+    $message = "The MSYS2 UCRT64 compiler preflight failed with exit code $ExitCode."
+    # The compiler may print local paths or flags. Only echo our own status line.
+    $last = Get-Content -LiteralPath $LogPath -Tail 1
+    if ($last -cmatch '^Preflight: (CC|CXX) (compile/link|run) (could not start|exited with -?\d+ \(0x[0-9A-F]{8}\))\.$') {
+        $message += " $last"
+    }
+    $loader = Select-String -Quiet -LiteralPath $LogPath -Pattern '\b(0xC000013[59]|322122578[15]|107374151[15])\b'
+    if ($SystemZlib -and ($loader -or (Select-String -Quiet -LiteralPath $LogPath -Pattern '\bas\.exe\b|\bassembler\b|\bzlib1\.dll\b'))) {
+        $bin = ($MsysDirectory -replace '\\', '/').TrimEnd('/') + '/ucrt64/bin/'
+        $message += "`nCheck whether the compiler tools load zlib1.dll from $SystemDirectory. Clear CC and CXX to use the default -B prefix, or set `$env:CC = 'gcc -B$bin' and `$env:CXX = 'g++ -B$bin'."
+    } elseif ($loader) {
+        $message += "`nCheck the UCRT64 tools and their DLLs. Windows reports a missing DLL as 0xC0000135 and a missing entry point as 0xC0000139."
+    }
+    return $message + "`nCompiler log: $LogPath`nSee docs/windows.md#windows-源码构建."
+}
+
 function Invoke-WindowsQemuProbe {
     param([string]$Executable, [string[]]$Arguments)
     $start = [Diagnostics.ProcessStartInfo]::new([IO.Path]::GetFullPath($Executable))
@@ -417,11 +561,8 @@ function Invoke-WindowsQemuProbe {
     $start.WorkingDirectory = Split-Path $start.FileName -Parent
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    # QEMU uses the Windows ANSI code page for redirected path output. Decode
-    # just this pipe instead of changing the calling shell's output encoding.
-    $codePage = Get-ItemPropertyValue -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Nls\CodePage' -Name ACP
-    [Text.Encoding]::RegisterProvider([Text.CodePagesEncodingProvider]::Instance)
-    $start.StandardOutputEncoding = [Text.Encoding]::GetEncoding([int]$codePage)
+    # The bundled QEMU executables opt into UTF-8 even on legacy system code pages.
+    $start.StandardOutputEncoding = [Text.Encoding]::UTF8
     $start.StandardErrorEncoding = $start.StandardOutputEncoding
     # Catch missing DLLs even on a host with MSYS2 or another QEMU on PATH.
     $start.Environment['PATH'] = [Environment]::SystemDirectory

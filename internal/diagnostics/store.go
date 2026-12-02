@@ -9,11 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 const (
@@ -213,6 +214,51 @@ func (s *Store) Info() (info Info, err error) {
 }
 func (s *Store) Record(level, source, message string) error {
 	return s.appendEvents([]Event{{Level: level, Source: source, Message: message}})
+}
+
+// EventsSince returns the stored, already redacted events of one source
+// recorded at or after since, oldest file first.
+func (s *Store) EventsSince(since time.Time, source string) ([]Event, error) {
+	var events []Event
+	err := s.withLock(func() error {
+		files, err := s.files()
+		if err != nil {
+			return err
+		}
+		for _, info := range files {
+			// A newly written file's mtime can lag its record timestamps
+			// by a kernel clock tick. Only our rotation timestamp provides
+			// an upper bound; the active file is filtered record by record.
+			name := strings.TrimPrefix(info.Name(), "events-")
+			if stamp, _, ok := strings.Cut(name, "-"); ok {
+				if rotation, err := strconv.ParseInt(stamp, 10, 64); err == nil && time.Unix(0, rotation).Before(since) {
+					continue
+				}
+			}
+			f, err := privateFile(filepath.Join(s.dir, info.Name()), os.O_RDONLY)
+			if err != nil {
+				return err
+			}
+			scanner := bufio.NewScanner(f)
+			scanner.Buffer(make([]byte, 0, 64<<10), MaxMessage*8)
+			for scanner.Scan() {
+				var event Event
+				if json.Unmarshal(scanner.Bytes(), &event) != nil || event.Source != source {
+					continue
+				}
+				if stamp, err := time.Parse(time.RFC3339Nano, event.Time); err == nil && !stamp.Before(since) {
+					events = append(events, event)
+				}
+			}
+			err = scanner.Err()
+			f.Close()
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return events, err
 }
 
 // appendEvents amortizes filesystem and permission checks across one bounded

@@ -52,13 +52,15 @@ sudo apt install ./SuperCage-<版本>-linux-amd64.deb
 
 Linux 使用 Ctrl 快捷键：`Ctrl+O` 打开项目，`Ctrl+T` 新建网页，`Ctrl+L` 定位地址栏，`Ctrl+W` 关闭标签，`Ctrl+Shift+Enter` 新建终端。终端用 `Ctrl+Shift+C/V` 复制粘贴，`Ctrl+C` 中断命令。
 
-关闭窗口保留后台环境与任务，再次打开 SuperCage 可重新连接。在应用内停止环境后退出，才能结束后台任务。Linux 本地账户使用密码解锁；设备快速解锁暂不提供。
+使用 v0.2.2 完整版时，从主机终端运行 `super-cage login`，在 SuperCage 浏览器中登录 Claude 账号。然后进入项目目录运行 `super-cage claude`，即可共享该目录并用默认账号启动 Claude Code。输入 `super-cage sarah` 可为这一次调用指定已命名的账号 `sarah`。若系统中 `cage` 这个命令名空闲，可用 `super-cage install-cli` 安装短名。[本机终端命令与示例](guide/workbench.md#在本机终端使用-claude-code)
+
+关闭窗口保留后台环境与任务。用 `super-cage up` 可唤回桌面工作台，用 `super-cage start` 可提前启动本机虚拟机。完成工作后，`super-cage stop` 会结束本机环境里的任务，并停止虚拟机、代理和后台控制服务。Linux 本地账户使用密码解锁，设备快速解锁暂不提供。
 
 浏览器上传使用本机文件选择窗口，下载可通过 GTK“另存为”选择保存位置。侧栏“下载”提供打开文件、打开所在文件夹和再次另存为；文件按当前桌面关联的应用打开。操作与限制见[浏览器上传与下载](getting-started.md#浏览器上传与下载)。
 
 ## 更新与卸载
 
-Linux 版本通过系统安装包手动更新。应用内更新入口显示更新方式，不自动替换系统文件。先保存文件、停止环境并退出 SuperCage，再安装新版 `.deb`。安装器发现已安装的 SuperCage、控制服务或代理进程仍运行时，会拒绝覆盖并提示退出。
+v0.2.2 的完整版支持在终端运行 `super-cage update --check` 检查版本，或用 `super-cage update` 下载并校验官方 `.deb`。确认后由 APT 安装，使用普通账号时按系统提示授权。若安装器提示 SuperCage 仍在运行，请先保存工作，用 `super-cage stop` 停止环境，退出工作台，再重试。也可手动安装新版 `.deb`。
 
 更新和卸载保留 `~/.super-cage` 中的配置、代理与虚拟磁盘，下载暂存、原 `~/.super-cage-workspace` 及自行打开的项目目录也保留。卸载命令为：
 
@@ -71,18 +73,18 @@ sudo apt remove super-cage
 ## 常见问题
 
 - 工作台无法显示：确认在普通用户的图形桌面会话中启动，且系统 WebKitGTK 安装完整。不要关闭 WebKit 沙箱来绕过桌面配置问题。若主机安装了 NVIDIA GStreamer 插件（`libgstnvcodec.so`）或 gst-libav（`libgstlibav.so`，会导致 WebKit 渲染进程反复崩溃），SuperCage 会自动为内置 WebKit 建立私有插件目录与注册表缓存并排除这些插件，内置 WebKit 因此不使用 NVIDIA 与 FFmpeg 解码，工作台不受影响；检测到 NVIDIA 专有驱动（`/proc/driver/nvidia/version` 或 `/sys/module/nvidia`）时还会关闭 WebKit DMA-BUF 渲染，其他显卡保持 WebKit 默认；也可自行设置 `WEBKIT_DISABLE_DMABUF_RENDERER=1`（关闭）或 `=0`（保持开启），显式设置始终优先，并在启动阶段渲染进程崩溃时自动回退到软件渲染重试一次。若仍失败，请查看 `~/.super-cage/logs/events.jsonl` 中的 WebKit 退出诊断记录。
-- Ubuntu 24.04 上窗口出现前报 `bwrap: setting up uid map: Permission denied` 或 `Failed to fully launch dbus-proxy`：系统默认限制非特权用户命名空间，WebKitGTK 的 bubblewrap 沙箱因此无法启动。保留沙箱，为 SuperCage 桌面程序添加应用专属的 AppArmor 配置，例如以管理员身份创建 `/etc/apparmor.d/claude-cage`：
+- Ubuntu 24.04 上窗口出现前报 `bwrap: setting up uid map: Permission denied` 或 `Failed to fully launch dbus-proxy`：系统默认限制非特权用户命名空间，WebKitGTK 的 bubblewrap 沙箱因此无法启动。保留沙箱，为 SuperCage 桌面程序添加应用专属的 AppArmor 配置，例如以管理员身份创建 `/etc/apparmor.d/super-cage`：
 
   ```text
   abi <abi/4.0>,
   include <tunables/global>
-  profile claude-cage /usr/lib/super-cage/cage-desktop flags=(unconfined) {
+  profile super-cage /usr/lib/super-cage/cage-desktop flags=(unconfined) {
     userns,
-    include if exists <local/claude-cage>
+    include if exists <local/super-cage>
   }
   ```
 
-  然后运行 `sudo apparmor_parser -r /etc/apparmor.d/claude-cage` 并重新打开 SuperCage。不建议用 `kernel.apparmor_restrict_unprivileged_userns=0` 放开整台机器的限制。背景见 [Ubuntu 24.04 发行说明](https://documentation.ubuntu.com/release-notes/24.04/)。
+  然后运行 `sudo apparmor_parser -r /etc/apparmor.d/super-cage` 并重新打开 SuperCage。不建议用 `kernel.apparmor_restrict_unprivileged_userns=0` 放开整台机器的限制。背景见 [Ubuntu 24.04 发行说明](https://documentation.ubuntu.com/release-notes/24.04/)。
 - 提示 KVM 不可用：按安装前准备检查设备和权限。普通阿里云实例未必提供嵌套虚拟化。
 - 提示找不到物理网卡：内置代理需要可识别的主机网络接口。Docker 容器的 veth、VPN 隧道和桥接接口不作为物理出口；桌面主机与容器测试的网络条件不同。
 - 能打开工作台但无法联网：在 SuperCage 内确认已选择代理节点并查看网络检查。主机浏览器能联网不能证明 SuperCage 代理已可用。

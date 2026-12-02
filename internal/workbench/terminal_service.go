@@ -17,8 +17,8 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/google/uuid"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 func providerTerminalCommand(p Preferences, providerID string) string {
@@ -64,6 +64,7 @@ type terminalRequest struct {
 	restoreOrdinal    int
 	requestContext    context.Context
 	callerCtx         context.Context
+	hostInput         bool
 }
 
 func terminalProviderKind(kind string) (spec cage.ProviderSpec, login bool, deviceAuth bool, ok bool) {
@@ -104,14 +105,12 @@ func (m *terminalManager) startSession(cmd *exec.Cmd, workspace, kind string, se
 }
 
 func (m *terminalManager) startSessionWithPTY(cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(), start func() (terminalPTY, error)) (*terminalSession, error) {
-	return m.startReplacing(nil, false, cmd, workspace, kind, selection, finished, start)
+	return m.startReplacing(terminalRequest{}, cmd, workspace, kind, selection, finished, start)
 }
 
-func (m *terminalManager) startReplacing(previous *terminalSession, background bool, cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(), start func() (terminalPTY, error)) (*terminalSession, error) {
-	return m.startReplacingConfigured(previous, background, "", "", false, cmd, workspace, kind, selection, finished, start)
-}
-
-func (m *terminalManager) startReplacingConfigured(previous *terminalSession, background bool, preallocatedID, providerSessionID string, accountExplicit bool, cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(), start func() (terminalPTY, error)) (*terminalSession, error) {
+func (m *terminalManager) startReplacing(input terminalRequest, cmd *exec.Cmd, workspace, kind string, selection claudeSelection, finished func(), start func() (terminalPTY, error)) (*terminalSession, error) {
+	previous, background := input.afterLogin, input.BackgroundLogin
+	preallocatedID, providerSessionID, accountExplicit := input.terminalID, input.providerSessionID, input.accountExplicit
 	var evicted []*terminalSession
 	m.mu.Lock()
 	defer func() {
@@ -129,6 +128,8 @@ func (m *terminalManager) startReplacingConfigured(previous *terminalSession, ba
 	}
 	spec, isLogin, _, isProvider := terminalProviderKind(kind)
 	session := newTerminalSession(file)
+	session.hostInput = input.hostInput
+	session.creationOrder = m.sequence
 	session.backgroundLogin = background
 	session.accountExplicit = accountExplicit
 	session.providerSessionID = providerSessionID
@@ -670,6 +671,9 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 		if err != nil {
 			return nil, err
 		}
+		if err := s.checkCLIAccountUse(selection, login); err != nil {
+			return nil, err
+		}
 		if input.LoginProxyNode != nil {
 			if err = s.setLoginDraftNode(selection.ID, *input.LoginProxyNode); err != nil {
 				return nil, err
@@ -682,8 +686,8 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			if (input.loginDraft == nil && !validClaudeID(selection.ID)) || !validClaudeGuestID(selection.GuestID) || (login && selection.GuestID == "default") {
 				return nil, errors.New("Claude 账号 ID 无效")
 			}
-			if login && selection.ID != "" && s.mobileCLI.activeAccounts()[selection.ID] > 0 {
-				return nil, errors.New("请先结束该账号正在执行的移动 CLI 轮次，再重新登录")
+			if login && selection.ID != "" && s.activeAccountRuns()[selection.ID] > 0 {
+				return nil, errors.New("请先结束该账号正在执行的 CLI 任务，再重新登录")
 			}
 			if selection.ID != "" {
 				if existing, conflict := s.terminals.existingProfileLogin(selection, login); existing != nil || conflict != nil {
@@ -698,6 +702,17 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			}
 			script = managedClaudeTerminalScript(guestPath(workspace), launchCommand, selection.GuestID, selection.Subject, login)
 			if login {
+				if selection.ID != "" {
+					a, err := s.accountForRoute(selection.ID)
+					if err != nil {
+						return nil, err
+					}
+					if a.BrowserProfile {
+						if err := s.changeAccountDesktop(s.operationContext(), a.DesktopInstanceID, a, "browser"); err != nil {
+							return nil, err
+						}
+					}
+				}
 				if input.loginDraft == nil {
 					finished = func() {
 						ctx, cancel := context.WithTimeout(s.lifetimeContext(), 12*time.Second)
@@ -784,7 +799,8 @@ func (s *Server) createTerminalLocked(input terminalRequest) (*terminalSession, 
 			return nil, errMobileLocked
 		}
 	}
-	session, err := s.terminals.startReplacingConfigured(input.afterLogin, input.BackgroundLogin, assignedTermID, input.providerSessionID, input.accountExplicit, cmd, workspace, input.Kind, selection, finished, func() (terminalPTY, error) { return startTerminal(cmd, 100, 30) })
+	input.terminalID = assignedTermID
+	session, err := s.terminals.startReplacing(input, cmd, workspace, input.Kind, selection, finished, func() (terminalPTY, error) { return startTerminal(cmd, 100, 30) })
 	if input.requestContext != nil {
 		s.account.mu.Unlock()
 	}

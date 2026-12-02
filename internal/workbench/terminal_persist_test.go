@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 )
 
 func TestRestorePreflightPreservesConversationTerminal(t *testing.T) {
@@ -154,8 +154,7 @@ func TestPersistedTerminalsSurviveRestartAndRespectDismissal(t *testing.T) {
 	// Replacing a restorable session in-place preserves ID, Title, and CreationOrder.
 	cmd := exec.Command("go", "version")
 	replaced, err := restarted.terminals.startReplacing(
-		codex,
-		false,
+		terminalRequest{afterLogin: codex},
 		cmd,
 		projectDir,
 		"codex",

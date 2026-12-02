@@ -18,7 +18,7 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 配对 SSH 损坏 �
 | GitHub 404 或没有安装包 | 从官网下载区选择平台，确认 Release 公开且链接完整。源码 ZIP 不能当安装包。 |
 | Mac 显示损坏、无法验证或不支持 | 核对 macOS 14+ 以及 DMG 与芯片一致（`macos-arm64` / `macos-amd64`），重新下载完整 DMG，检查该版签名、公证和校验说明。保留系统原文，不关闭系统验证来掩盖问题。 |
 | Windows 未知发布者 | 确认是否为明确标注的未签名预览，阅读对应发行说明；不能把它当作已签名发行。 |
-| Windows 启动虚拟机失败 | 检查 BIOS/UEFI 虚拟化和“Windows 虚拟机监控程序平台”，启用后重启。保留 WHPX 错误原文供定位。 |
+| Windows 启动虚拟机失败 | 检查 BIOS/UEFI 虚拟化和“Windows 虚拟机监控程序平台”，启用后重启。提示 `hypervisorlaunchtype` 为 Off 或未能检查时，按[Windows 常见启动问题](https://github.com/larito001/Super-Cage/blob/main/docs/windows.md#常见启动问题)在管理员终端查看，为 Off 时改为 Auto，重启后重新检测。保留 WHPX 错误原文供定位。 |
 | 用户目录含空格，启动提示内部传输目录无法共享 | Lima 无法共享含空格的路径。把整个配置目录移到不含空格的路径并设置 `SUPER_CAGE_CONFIG`，步骤见[用户目录含空格时环境无法启动](https://github.com/larito001/Super-Cage/blob/main/docs/troubleshooting.md#用户目录含空格时环境无法启动)。 |
 | 启停环境或应用内更新提示 `LIMA_HOME` 目录重合（旧版 `0.2.0-rc` 可能仅显示退出码 1） | 检查宿主机环境变量 `LIMA_HOME` 是否指向了 SuperCage 的 `state/lima` 目录，取消设置或改到其他目录后完全退出并重开 SuperCage。若在旧版应用内更新时被停止环境失败阻断，完全退出 SuperCage 后直接运行新版官方安装包原地升级，原有数据和虚拟机磁盘会保留。 |
 | Linux 无法启动 | 确认 x86_64、支持发行版与 KVM 权限，使用 APT 补齐安装依赖。 |
@@ -57,6 +57,7 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 配对 SSH 损坏 �
 | 旧配置显示“代理链需要迁移” | 导入原客户端里的具体节点，在 SuperCage 内按中转到最终出口的顺序应用并重新检测。见[把原客户端的代理链迁到 SuperCage](network.md#把原客户端的代理链迁到-cage)。 |
 | 代理核心未就绪 | 进入代理诊断检查状态，重新应用节点或重启 SuperCage 核心。 |
 | TLS / gRPC 节点持续握手超时（核心日志报 `connect error: context deadline exceeded`） | Go 1.26 构建的内置核心默认发送较大的后量子 TLS ClientHello。未设置 `client-fingerprint` 的 VMess/VLESS/Trojan 等节点可尝试在节点 YAML 中添加 `client-fingerprint: safari` 或 `firefox` 后重新导入并应用；详见[TLS 节点无 client-fingerprint 时握手超时](network.md#tls-节点无-client-fingerprint-时握手超时)。 |
+| 出口检查报 TLS 握手中断（EOF），节点测速正常 | 出口检测只接受公网 IPv4，节点出口只能访问 IPv6 地址时也可能这样中断。先向代理服务商确认节点提供 IPv4 出口，或更换节点；详见[节点出口只能访问 IPv6 地址](network.md#节点出口只能访问-ipv6-地址)。 |
 | 端口占用 | 选一个未占用的 SuperCage 独立端口，按提示重启，无需终止其他代理。 |
 | 位置查询失败 | 重试或换节点；所有模式均须确认非大陆出口，手动时区和语言不能跳过国家或地区检查。 |
 | 出口采样不完整 | 展开证据，查看缺失的是宿主、虚拟机终端还是浏览器，以及超时或 HTTP 状态；终端代理通过仍需其他路径成功。动态 IP 规则无法代替缺失的采样。 |
@@ -64,6 +65,7 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 配对 SSH 损坏 �
 | “检查或监测授权已到期”反复出现 | 查看下文的续期排查，记录发生和恢复时间，导出诊断包。 |
 | 主机切网后离线 | 等待恢复和完整复检；原手动暂停不会自行解除。 |
 | Windows 主机开启 Clash / sing-box 等 TUN 模式后，TCP 类节点（VLESS / Trojan / SS）测速或出口超时，UDP/QUIC 类节点（Hysteria2 / TUIC）正常 | SuperCage 为避免主机 TUN 改写出口，会将内置代理核心绑定到物理网卡；部分 Windows TUN 客户端的路由或防火墙规则会丢弃绑定物理网卡的 TCP 出站连接。可暂时关闭主机代理软件的 TUN 模式（改为仅开启“系统代理”，不影响 SuperCage），或改用 Hysteria2 / TUIC 节点，或将 TCP 节点放在可连通节点之后的链式代理中使用。 |
+| Windows 上出口检查报“本机网卡连接代理节点失败”，或加密 DNS 测试显示“本机网卡无法连接节点” | 内置代理核心经物理网卡连接节点时被 Windows 拒绝（核心日志为 `connectex: The requested address is not valid in its context`，Winsock 错误 10049）。如这条核心日志来自所选节点，更换加密 DNS 端点、开启 TLS ClientHello 分段或修改 `client-fingerprint` 都不会有帮助。可在“诊断”中重启 SuperCage 核心，或重新连接当前网络、改用有线网络后重试；也请确认节点域名没有被本机 hosts 或 DNS 解析为 `0.0.0.0`。仍失败时导出诊断包反馈。 |
 
 本机浏览器可联网不能证明 SuperCage 代理已经配置。订阅无节点时检查是不是含 `proxies` / `payload` 的 YAML；不要把私人订阅上传到在线转换网站或 Issue。
 
@@ -100,6 +102,16 @@ keywords: 错误 失败 白屏 断网 137 OOM 代理 账号 配对 SSH 损坏 �
 历史列表提示“未能读取”时，已读取会话保留，活跃标记暂时清除。点击重试按钮，等待读取完成。不要仅凭读取失败就重新登录 Claude。持续失败时复制完整原因并导出诊断包。
 
 账号交接被阻止时，先处理未完成工具、审批、待发消息和后台任务，再核对接续分组、目标登录与额度。交接失败沿用原操作重试，准备阶段也可取消；不要重新发送旧消息来恢复历史。详细授权条件见[同一会话换账号](accounts.md#在同一会话中换账号)。
+
+### 网页登录停在哪一步
+
+| 页面上的现象 | 如何排查 |
+| --- | --- |
+| 人机验证框空白或加载报错 | 记下错误码。Cloudflare Turnstile 的 `200500` 表示验证组件未能加载，可检查浏览器或网络过滤日志中是否有对 `challenges.cloudflare.com` 的拦截记录。[Turnstile 错误码](https://developers.cloudflare.com/turnstile/troubleshooting/client-side-errors/error-codes/) |
+| 手动完成验证后又回到验证框 | 保持同一网络出口，在另一款受支持的最新版浏览器中打开站点登录首页作对照。若只有一个浏览器出现循环，检查它的 JavaScript 设置、扩展和缓存；若两边都循环，记录发生时间、浏览器版本和错误码，联系站点支持。[Cloudflare 验证排障](https://developers.cloudflare.com/cloudflare-challenges/troubleshooting/challenge-solve-issues/) |
+| 已返回 Claude 页面，随后出现地区或账号停用提示 | 保留 Claude 页面上的原始提示和出现时间，向 Claude 官方支持核实地区或账号状态。 |
+
+Cloudflare 验证页的 Ray ID 可帮助站点支持定位请求。公开 Issue 和截图中请遮盖完整 Ray ID，仅在联系站点官方支持时提供。
 
 ## 浏览器、Desktop 或文件上传异常
 
@@ -157,5 +169,7 @@ cage diagnostics --json /absolute/path/cage-diagnostics.zip
 ```
 
 macOS 命令在 `SuperCage.app/Contents/Resources/cage`，Windows 在安装目录 `resources\cage.exe`，Linux 位于应用目录。使用本机绝对输出路径；控制服务不可用时仍可导出本机日志。
+
+排查某次断网时，先记下故障的本地时间和时区，再按 UTC 在 `logs/events.jsonl` 的 `time` 字段中定位前后事件；较早的事件也可能在 `logs/events-*.jsonl` 中。若包内有 `safety/latest-report.json`，用其 `created_at` 核对最近一次已保存检查的时间。故障之后生成的报告只能说明后来检查时的状态。`manifest.json` 的 `created_at` 记录诊断包的导出时间。
 
 向 [GitHub Issues](https://github.com/larito001/Super-Cage/issues)提供应用版本、操作系统、处理器架构、当前模式、复现步骤、期望结果与错误原文。分享前检查诊断和截图，遮盖账号、IP、路径、代理凭据和授权链接。不要上传整个配置目录、完整订阅或项目内容。

@@ -92,6 +92,7 @@ function Test-InstallerTransaction {
     $reportBase = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { [IO.Path]::GetTempPath() }
     $report = Join-Path $reportBase ('cage-smoke-installation-fixture-' + [guid]::NewGuid().ToString('N') + '.json')
     Write-File (Join-Path $app 'LICENSE.txt') 'Compile-only text payload; no SuperCage application or VM.'
+    Write-File (Join-Path $app 'SuperCage.exe') 'fixture launcher'
     App $app 'fixture'
     $version = (Get-Content (Join-Path $PSScriptRoot '../VERSION') -Raw).Trim()
     & (Get-Command makensis.exe -ErrorAction Stop).Source /V2 /INPUTCHARSET UTF8 "/DAPP_DIR=$app" "/DVERSION=$version" "/DVERSION_NUMERIC=$(($version -split '-')[0]).0" "/DFILE_MANIFEST=$app\Cage.install-files.json" "/DOUTPUT_FILE=$setup" (Join-Path $PSScriptRoot '../packaging/windows/Cage.nsi')
@@ -99,16 +100,39 @@ function Test-InstallerTransaction {
     function Run-Fixture([string]$Executable, [string[]]$Arguments) {
         $process = Start-Process -FilePath $Executable -ArgumentList $Arguments -WorkingDirectory $scenario -PassThru
         try {
-            if (!$process.WaitForExit(30000)) { $process.Kill($true); $process.WaitForExit(); throw 'The owned NSIS fixture exceeded 30 seconds.' }
-            if ($process.ExitCode -ne 0) {
+            # A transaction starts several Windows PowerShell helpers on older runners.
+            $finished = $process.WaitForExit(120000)
+            if (!$finished) { $process.Kill($true); $process.WaitForExit() }
+            if (!$finished -or $process.ExitCode -ne 0) {
                 foreach ($path in @($report, "$report.helper.json", "$report.uninstall.json", "$report.uninstall.json.helper.json")) {
                     if ((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -le 8192) { Write-Output ('Quick NSIS diagnostic: ' + (Get-Content -LiteralPath $path -Raw)) }
                 }
+                if (!$finished) { throw 'The owned NSIS fixture exceeded two minutes.' }
                 throw "The NSIS fixture returned $($process.ExitCode)."
             }
         } finally { $process.Dispose() }
     }
     try {
+        # WDAC or AppLocker can lock PowerShell to ConstrainedLanguage, which
+        # stops installation-files.ps1 before it runs (#1266). PowerShell reads
+        # the __PSLockdownPolicy debug hook from the machine environment.
+        $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+        if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+            $locked = Join-Path $scenario 'locked target'
+            $lockedReport = "$report.locked.json"
+            $previous = [Environment]::GetEnvironmentVariable('__PSLockdownPolicy', 'Machine')
+            [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', '4', 'Machine')
+            try {
+                $process = Start-Process -FilePath $setup -ArgumentList @('/S','/DESKTOPSHORTCUT=0','/STARTMENUSHORTCUT=0',"/DIAGNOSTICS=`"$lockedReport`"","/D=$locked") -WorkingDirectory $scenario -PassThru
+                try {
+                    if (!$process.WaitForExit(120000)) { $process.Kill($true); throw 'The locked-down NSIS fixture exceeded two minutes.' }
+                    $lockedExit = $process.ExitCode
+                } finally { $process.Dispose() }
+            } finally { [Environment]::SetEnvironmentVariable('__PSLockdownPolicy', $previous, 'Machine') }
+            $diagnostic = Get-Content -LiteralPath $lockedReport -Raw | ConvertFrom-Json
+            Check ($lockedExit -eq 2 -and $diagnostic.phase -eq 'checking_powershell_language' -and $diagnostic.status -eq 'failed') ("NSIS did not report the PowerShell language policy before its helpers: exit $lockedExit, " + ($diagnostic | ConvertTo-Json -Compress))
+            Check (!(Test-Path -LiteralPath $locked) -and !(Test-Path $key)) 'The locked-down installer changed the destination or registration.'
+        } else { Write-Output 'SKIP: the ConstrainedLanguage installer check needs an elevated runner.' }
         [IO.Directory]::CreateDirectory($target) | Out-Null
         # Hold the pre-created empty target as another process's working directory
         # so RMDir leaves it in place and NSIS must attach into it (#652).
@@ -120,6 +144,17 @@ function Test-InstallerTransaction {
         Check ((Get-Content (Join-Path $target 'program.txt') -Raw) -eq 'fixture') 'NSIS did not publish its text payload.'
         Check (!(Test-Path -LiteralPath ($target + '.cage-installation.json'))) 'NSIS left the first-install receipt unfinished.'
         Check ((Get-ItemProperty $key).InstallLocation -eq $target) 'NSIS registered a different fixture target.'
+        # The full installer must rescue apps whose old updater never starts it.
+        $cancelled = Join-Path $scenario 'cancelled-stage'
+        $receipt = "$target.cage-installation.json"
+        Copy-Item -LiteralPath $target -Destination $cancelled -Recurse
+        Prepare $target $cancelled $receipt
+        $receiptHash = (Get-FileHash -LiteralPath $receipt).Hash
+        Remove-Item -LiteralPath $cancelled -Recurse -Force
+        Run-Fixture $setup @('/S','/UPDATE','/DESKTOPSHORTCUT=0','/STARTMENUSHORTCUT=0',"/D=$target")
+        $archive = @(Get-ChildItem -LiteralPath $scenario -Filter 'empty target.cage-installation.json.*.bak')
+        Check ($archive.Count -eq 1 -and (Get-FileHash -LiteralPath $archive[0].FullName).Hash -eq $receiptHash) 'Standalone installer did not recover the stranded upgrade.'
+        Check (!(Test-Path -LiteralPath $receipt)) 'Standalone reinstall left future updates blocked.'
     } finally {
         if (Test-Path $key) {
             if ((Get-ItemProperty $key).InstallLocation -ne $target) { throw 'NSIS fixture registration changed owner; retained for inspection.' }
@@ -437,6 +472,45 @@ try {
         Invoke-Helper @('-Operation','complete','-Target',$old,'-Receipt',$receipt)
         Check (!(Test-Path -LiteralPath $receipt)) 'Completing a failed detach left its receipt.'
 
+        # #1208: verify a legacy stranded receipt without changing it, even
+        # on success. A changed old file or remaining recovery data blocks
+        # manual archival. Use the actual receipt written by prepare.
+        $scenario = Join-Path $root 'stranded-receipt'
+        $old = Join-Path $scenario 'Cage'; $stage = Join-Path $scenario 'stage'
+        $receipt = "$old.cage-installation.json"; $backup = "$old-backup"
+        App $old 'old'; App $stage 'new'
+        foreach ($appRoot in @($old, $stage)) {
+            Copy-Item -LiteralPath (Join-Path $appRoot 'program.txt') -Destination (Join-Path $appRoot 'SuperCage.exe')
+            $manifestPath = Join-Path $appRoot 'Cage.install-files.json'
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            $manifest.files += @{path='SuperCage.exe'; sha256=(Get-FileHash -LiteralPath (Join-Path $appRoot 'SuperCage.exe')).Hash}
+            $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+        }
+        $disk = Join-Path $scenario 'CageData/disk.img'
+        Write-File $disk 'original disk'
+        Invoke-Helper @('-Operation','prepare','-Source',$old,'-Target',$stage,'-Receipt',$receipt,'-Backup',$backup,'-KeepInPlace','CageData')
+        $recover = @('-Operation','recover-rollback','-Target',$old)
+        Invoke-Helper $recover 1 # stage still present
+        $verify = @('-Operation','verify-rollback','-Target',$old)
+        Invoke-Helper $verify 1 # stage still present
+        [IO.Directory]::Move($stage, "$stage-retained-by-test")
+        $receiptHash = (Get-FileHash -LiteralPath $receipt).Hash
+        # A read-only verifier must work while a reader disallows deletion.
+        $reader = [IO.File]::Open((Join-Path $old 'program.txt'), 'Open', 'Read', 'Read')
+        try { Invoke-Helper $verify } finally { $reader.Dispose() }
+        Check ((Get-FileHash -LiteralPath $receipt).Hash -eq $receiptHash) 'Verification modified the receipt.'
+        Write-File (Join-Path $old 'program.txt') 'changed'
+        Invoke-Helper $verify 1
+        Check ((Get-Content -LiteralPath (Join-Path $old 'program.txt') -Raw) -eq 'changed') 'Verification overwrote a changed file.'
+        Check ((Get-FileHash -LiteralPath $receipt).Hash -eq $receiptHash) 'Verification discarded evidence after a mismatch.'
+
+        Invoke-Helper $recover 1 # changed program
+        Write-File (Join-Path $old 'program.txt') 'old'
+        Invoke-Helper $recover
+        $archived = @(Get-ChildItem -LiteralPath $scenario -Filter 'Cage.cage-installation.json.*.bak')
+        Check ($archived.Count -eq 1 -and (Get-FileHash -LiteralPath $archived[0].FullName).Hash -eq $receiptHash) 'Recovery did not archive the exact original receipt.'
+        Check (!(Test-Path -LiteralPath $receipt) -and [IO.File]::ReadAllText($disk) -eq 'original disk') 'Recovery left the update blocked or changed user data.'
+
         # A process still running the replaced program keeps its file open:
         # cleanup can neither delete it nor move its folder. Unchanged program
         # bytes stay behind; anything else keeps the receipt until it moves.
@@ -456,6 +530,7 @@ try {
             Check ((Get-Content (Join-Path $old 'program.txt') -Raw) -eq 'new') 'Cleanup of a held program file changed the new program.'
             if ($withUserFile) {
                 Check (Test-Path -LiteralPath $receipt) 'Cleanup completed while a user file stayed in the old folder.'
+                Check (!(Test-Path -LiteralPath (Join-Path $old 'Cage-preserved-files'))) 'Failed cleanup left an empty preserved-files folder.'
                 Check ((Get-Content (Join-Path $backup 'late-note.txt') -Raw) -eq 'written while installing') 'Failed cleanup lost a user file.'
                 Invoke-Helper @('-Operation','cleanup','-Source',$backup,'-Target',$old,'-Receipt',$receipt)
                 $late = @(Get-ChildItem (Join-Path $old 'Cage-preserved-files') -File -Recurse | Where-Object { (Get-Content $_.FullName -Raw) -eq 'written while installing' })
@@ -467,6 +542,26 @@ try {
             }
             Check (!(Test-Path -LiteralPath $receipt)) 'Cleanup kept its receipt after the old folder was resolved.'
         }
+
+        # The replaced program may also hold a file open with delete sharing.
+        # Cleanup verifies and deletes it, yet it stays listed, unopenable and
+        # pending deletion until that handle closes, and blocks the folder move.
+        $scenario = Join-Path $root 'cleanup-pending-deletion'
+        $old = Join-Path $scenario 'installed'; $stage = Join-Path $scenario 'staged'; $receipt = Join-Path $scenario 'receipt.json'
+        $backup = $old + '-backup'
+        App $old 'old'; App $stage 'new'
+        Prepare $old $stage $receipt
+        [IO.Directory]::Move($old, $backup)
+        Invoke-Helper @('-Operation','move','-Source',$backup,'-Target',$stage,'-Receipt',$receipt)
+        [IO.Directory]::Move($stage, $old)
+        $pending = [IO.File]::Open((Join-Path $backup 'resources/customizable.txt'), 'Open', 'Read', ([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+        $held = [IO.File]::Open((Join-Path $backup 'program.txt'), 'Open', 'Read', 'Read')
+        try { Invoke-Helper @('-Operation','cleanup','-Source',$backup,'-Target',$old,'-Receipt',$receipt) }
+        finally { $held.Dispose(); $pending.Dispose() }
+        Check (!(Test-Path -LiteralPath $receipt)) 'A file pending deletion kept the cleanup receipt.'
+        Check (!(Test-Path -LiteralPath (Join-Path $old 'Cage-preserved-files'))) 'Cleanup with a pending deletion left a preserved-files folder.'
+        Check ((Get-Content (Join-Path $old 'resources/customizable.txt') -Raw) -eq 'default-new') 'Cleanup with a pending deletion changed the new program.'
+        Check ((@(Get-ChildItem -LiteralPath $backup -Recurse -File).Name -join ',') -eq 'program.txt') 'The pending deletion did not complete once its handle closed.'
     }
     $scenario = Join-Path $root 'legacy-automatic-rollback'
     $old = Join-Path $scenario 'installed'; $stage = Join-Path $scenario 'restored'; $receipt = Join-Path $scenario 'receipt.json'
@@ -514,6 +609,37 @@ try {
             $env:TMP, $env:TEMP = $savedTemporary
         }
         Check (!(Test-Path -LiteralPath $receipt)) 'A temporary folder outside the ANSI code page kept the receipt.'
+    }
+    if ($windows) {
+        # csc.exe treats a missing LIB search path as an error even for the
+        # managed-only verified-deletion type, so an unrelated SDK LIB left in
+        # the installer's environment must not stop the helper (#958).
+        $scenario = Join-Path $root 'missing-lib'
+        $stage = Join-Path $scenario 'installed'; $receipt = Join-Path $scenario 'receipt.json'
+        $missing = Join-Path $scenario 'missing-sdk\lib'
+        $entry = Join-Path $scenario 'helper-keeps-lib.ps1'
+        App $stage 'new'
+        Write-File $entry @'
+$ErrorActionPreference = 'Stop'
+$expected = $env:LIB
+$remaining = @($args | Select-Object -Skip 1)
+& $args[0] @remaining
+if ($env:LIB -ne $expected) { exit 3 }
+'@
+        $savedLib = $env:LIB
+        try {
+            $env:LIB = $missing
+            foreach ($operation in @('prepare','complete')) {
+                try {
+                    $ErrorActionPreference = 'Continue'
+                    $output = & $HelperShell -NoProfile -File $entry $helper -Operation $operation -Target $stage -Receipt $receipt 2>&1 | Out-String
+                } finally { $ErrorActionPreference = 'Stop' }
+                Check ($LASTEXITCODE -eq 0) "A missing LIB search path stopped $operation ($LASTEXITCODE). $output"
+            }
+        } finally {
+            $env:LIB = $savedLib
+        }
+        Check (!(Test-Path -LiteralPath $receipt)) 'A missing LIB search path kept the receipt.'
     }
     if ($windows) {
         & $HelperShell -NoProfile -File (Join-Path $PSScriptRoot 'test-windows-verified-file-deletion.ps1')

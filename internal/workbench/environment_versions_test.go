@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -126,7 +126,7 @@ func TestGuestConnectionSnapshotDetectsInterruptedStart(t *testing.T) {
 	for _, state := range []string{"current", "missing", "outdated", "interrupted", "interrupted-during-read"} {
 		t.Run(state, func(t *testing.T) {
 			dir := filepath.ToSlash(t.TempDir())
-			if err := os.MkdirAll(filepath.Join(dir, ".config", "super-cage"), 0700); err != nil {
+			if err := os.MkdirAll(filepath.Join(dir, ".config", "claude-cage"), 0700); err != nil {
 				t.Fatal(err)
 			}
 			manifest := cage.RequiredGuestManifest()
@@ -208,7 +208,7 @@ func grantTestGate(t *testing.T, gate *cage.EgressGate) {
 }
 
 func TestToolUpdateLeaseHonorsPauseStopAndConfigurationAtRenewal(t *testing.T) {
-	for _, jobKind := range []string{"environment-tools", "claude-desktop-install"} {
+	for _, jobKind := range []string{"environment-tools", "claude-desktop-install", "claude-desktop-update", "desktop-app-install", "desktop-app-update"} {
 		t.Run(jobKind, func(t *testing.T) {
 			for _, condition := range []string{"allowed", "paused", "stop", "configuration-changed"} {
 				t.Run(condition, func(t *testing.T) {

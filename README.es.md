@@ -26,8 +26,8 @@
 
 Así, SuperCage logra tres objetivos a la vez:
 
-- **Encerrar lo peligroso y liberar lo útil.** La señorita Claude permanece cómoda en su jaula, sentada sobre su pequeño cangrejo, y simplemente extiende la mano para resolver el trabajo exterior, sin tener que reconstruir toda una oficina dentro de Cage.
-- **Colaboración desacoplada con la comunidad mediante el mercado de plugins.** En nuestro [mercado de plugins abierto (cage-plugins)](https://github.com/larito001/cage-plugins), **plugin = MCP + extensión**: MCP aporta capacidades a Claude y la extensión personaliza Cage. La comunidad aporta herramientas y vistas en el mercado sin saturar las issues del repositorio principal, mientras el equipo de SuperCage se enfoca en el núcleo.
+- **Encerrar lo peligroso y liberar lo útil.** La señorita Claude permanece cómoda en su jaula, sentada sobre su pequeño cangrejo, y simplemente extiende la mano para resolver el trabajo exterior, sin tener que reconstruir toda una oficina dentro de SuperCage.
+- **Colaboración desacoplada con la comunidad mediante el mercado de plugins.** En nuestro [mercado de plugins abierto (cage-plugins)](https://github.com/larito001/cage-plugins), **plugin = MCP + extensión**: MCP aporta capacidades a Claude y la extensión personaliza SuperCage. La comunidad aporta herramientas y vistas en el mercado sin saturar las issues del repositorio principal, mientras el equipo de SuperCage se enfoca en el núcleo.
 - **Conforme, seguro, ligero, local, económico y listo para usar en un clic.** Ya no hace falta mantener sistemas invitados complejos ni temer que Claude quede limitado, ni pagar costes elevados en la nube ni arriesgar la seguridad de tus datos: todo funciona de manera elegante en tu propio equipo.
 
 ## Hartazgo con Anthropic
@@ -55,6 +55,7 @@ SuperCage reúne terminal, navegador, editor, Claude Desktop oficial y mercado d
 
 ## ¿Qué puedes hacer con la jaula?
 
+- **Usa Claude Code desde la terminal de tu equipo (v0.2.2).** `cage login` abre el navegador de SuperCage para iniciar sesión en tu cuenta de Claude. Ejecuta `cage claude` en la carpeta del proyecto para compartirla y abrir una sesión con la cuenta predeterminada. Si tienes una cuenta llamada `sarah`, usa `cage sarah` para elegirla solo en esa ejecución. El comando `cage` sin argumentos muestra la ayuda. `cage start` inicia en segundo plano el servicio de SuperCage y la máquina virtual local, y espera hasta que el entorno esté listo. `cage up` abre la aplicación de escritorio o trae su ventana al frente. Para actualizar SuperCage desde la terminal, ejecuta `cage update`. Cuando se publique el paquete npm de v0.2.2, podrás instalarlo con `npm install -g super-cage`. [Comandos y ejemplos](docs/guide/workbench.md#在本机终端使用-claude-code)
 - **Trabaja en una sola ventana.** Ejecute Claude Code en la terminal, revise los cambios en el editor y use el navegador SuperCage para obtener una vista previa de los servicios e iniciar sesión.
 - **Desbloquea todas las capacidades con el mercado de plugins.** El [mercado abierto de plugins (cage-plugins)](https://github.com/larito001/cage-plugins) sigue la fórmula «plugin = MCP + extensión»: permite a Claude usar herramientas del equipo de forma segura y controlada (control de pantalla y teclado/ratón, documentos Office, Blender, comandos) y añadir vistas en espacio aislado a SuperCage con permisos explícitos y confirmación del usuario. [Guía de plugins](docs/guide/plugins.md) · [Especificación](docs/plugins.md)
 - **Un mismo entorno ligero en todas las plataformas.** SuperCage usa el mismo entorno Debian 13 ligero en macOS, Windows y Linux, sin mantener múltiples sistemas invitados complejos y con la misma forma de trabajar. [Entorno Debian](docs/guide/guest-systems.md)
@@ -71,8 +72,10 @@ SuperCage reúne terminal, navegador, editor, Claude Desktop oficial y mercado d
 Envíe esta solicitud a su agente de IA (codex, dsh, workbuddy; probablemente no Claude Code 😁):
 
 ```markdown
-Obtén el código fuente más reciente de https://github.com/larito001/Super-Cage, compílalo, empaquétalo e instálalo. Configura el proxy de SuperCage para usar el nodo xx de mi Clash local y salir por mi IP xx. Supervisa todo el proceso, corrige directamente los problemas y, si es necesario, abre una issue en el proyecto para ayudar a mejorar la compatibilidad.
+Obtén el código fuente más reciente de https://github.com/larito001/Super-Cage, compílalo, empaquétalo e instálalo. Importa en SuperCage el nodo que exporté a [ruta del archivo]. Si uso una cadena de proxies, configura primero el nodo intermedio y luego el de salida. Comprueba que la IP pública de salida coincida con [IP esperada]. Supervisa todo el proceso, corrige directamente los problemas y, si es necesario, abre una issue en el proyecto para ayudar a mejorar la compatibilidad.
 ```
+
+SuperCage no admite como nodo la dirección local en la que escucha Clash/Mihomo o sing-box, por ejemplo `127.0.0.1:7890`. [Migrar una cadena de proxies](docs/guide/network.md#把原客户端的代理链迁到-cage)
 
 Todo lo que necesita es un punto final de proxy de red confiable. Este proyecto no promueve ningún proveedor de proxy; Puede encontrar un proveedor usted mismo, por ejemplo buscando en el sitio web de Black Error.
 
@@ -104,11 +107,11 @@ Al crear el entorno, elige la ubicación de almacenamiento. Inicia el entorno Su
 
 ### 3. Abra un proyecto y ejecute Claude.
 
-Haga clic en 'Abrir proyecto' para seleccionar una carpeta en su equipo, abra una nueva terminal e ingrese `claude`; luego autorice su propia cuenta en el navegador Cage. También puedes comenzar con el espacio de trabajo predeterminado sin preparar un proyecto. Para conocer los pasos completos, consulte [Empezando](docs/getting-started.md).
+Haga clic en 'Abrir proyecto' para seleccionar una carpeta en su equipo, abra una nueva terminal e ingrese `claude`; luego autorice su propia cuenta en el navegador SuperCage. También puedes comenzar con el espacio de trabajo predeterminado sin preparar un proyecto. Para conocer los pasos completos, consulte [Empezando](docs/getting-started.md).
 
 ## Comprenda estos límites antes de usarlo
 
-- Las ediciones y eliminaciones en proyectos compartidos afectan directamente a los archivos de su equipo. Utilice control de versiones o copias de seguridad. El directorio `.git` del proyecto permite lectura y escritura; puede preparar cambios, crear commits y cambiar de rama en Cage.
+- Las ediciones y eliminaciones en proyectos compartidos afectan directamente a los archivos de su equipo. Utilice control de versiones o copias de seguridad. El directorio `.git` del proyecto permite lectura y escritura; puede preparar cambios, crear commits y cambiar de rama en SuperCage.
 - Todos los proyectos comparten un entorno SuperCage, incluidas sus herramientas, cuentas y sistema de archivos Debian. Los proyectos no están aislados unos de otros.
 - Por defecto, las conexiones públicas salientes admiten IPv4 TCP y DNS usa el mismo proxy. UDP, IPv6, ICMP públicos y el acceso directo al equipo o a la red local están limitados. Al activar Tailscale, el acceso a los dispositivos sigue los permisos de la red privada.
 - Las comprobaciones de red muestran la configuración actual y pruebas de muestra. No pueden garantizar que una cuenta evite las restricciones de la plataforma y no reemplazan una auditoría completa de seguridad de virtualización.
@@ -130,9 +133,9 @@ Para consultar el índice completo, consulte [Índice de documentación](docs/RE
 
 El proyecto está evolucionando rápidamente. Únase al grupo comunitario para compartir comentarios; Los mantenedores de la comunidad son bienvenidos.
 
-| QQ group · 782087179 | WeChat |
+| QQ group · 710792821 | WeChat |
 | :---: | :---: |
-| <a href="assets/community-qq.png"><img src="assets/community-qq.png" alt="QQ group · 782087179" width="240" /></a> | <a href="www/src/assets/community-wechat.png"><img src="www/src/assets/community-wechat.png" alt="WeChat" width="240" /></a> |
+| <a href="assets/community-qq.png"><img src="assets/community-qq.png" alt="QQ group · 710792821" width="240" /></a> | <a href="www/src/assets/community-wechat.png"><img src="www/src/assets/community-wechat.png" alt="WeChat" width="240" /></a> |
 
 [Telegram](https://t.me/claude_cage)
 
@@ -148,7 +151,7 @@ SuperCage es un proyecto comunitario independiente y no está afiliado a Anthrop
 
 Gracias a los siguientes proyectos por capacidades fundamentales y referencias de diseño:
 
-- [agent-vm](https://github.com/sylvinus/agent-vm): la base aguas arriba de Cage.
+- [agent-vm](https://github.com/sylvinus/agent-vm): la base aguas arriba de SuperCage.
 - [Lima](https://github.com/lima-vm/lima): Gestión de máquinas virtuales Linux.
 - [gvisor-tap-vsock](https://github.com/containers/gvisor-tap-vsock): redes de máquinas virtuales.
 - [sshocker](https://github.com/lima-vm/sshocker) y [SFTP](https://github.com/pkg/sftp): intercambio de archivos entre la máquina virtual y el host.
@@ -157,7 +160,7 @@ Gracias a los siguientes proyectos por capacidades fundamentales y referencias d
 - [code-server](https://github.com/coder/code-server): el editor de código basado en navegador.
 - [AIO Sandbox](https://github.com/agent-infra/sandbox): referencias para el ambiente de trabajo y el diseño de interacción.
 - [claude-switcher](https://github.com/YOURSJEYO/claude-switcher) y [Claude-Guardian](https://github.com/DUNHKpcc/Claude-Guardian): referencias para comprobaciones de red y diagnósticos de seguridad.
-- [claude-post-ban-cleanup](https://github.com/l2461090/claude-post-ban-cleanup): referencia para el inventario preciso, la protección de datos y la limpieza recuperable de caché; implementación independiente en Cage.
+- [claude-post-ban-cleanup](https://github.com/l2461090/claude-post-ban-cleanup): referencia para el inventario preciso, la protección de datos y la limpieza recuperable de caché; implementación independiente en SuperCage.
 
 
 <a href="https://www.star-history.com/?repos=larito001%2FSuper-Cage&amp;type=date">

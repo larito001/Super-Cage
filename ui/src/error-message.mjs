@@ -60,6 +60,10 @@ export function httpErrorMessage(path, status, text = "", contentType = "", meth
   // Proxy HTML pages, stack traces and untranslated runtime errors are not UI
   // explanations. Preserve short Chinese messages supplied by SuperCage itself.
   const message = text.trim();
+  if (status === 409 && /\/cli\/sessions\/[^/]+\/continue$/.test(path) && contentType.startsWith("text/plain")) {
+    if (message === "terminal_conflict") return localize("原终端正在处理其他任务或会话已变化，请检查原终端。");
+    if (message === "terminal_unavailable") return localize("无法在原终端恢复，请检查终端状态。");
+  }
   if (contentType.startsWith("text/plain") && message.length <= 2000 && /\p{Script=Han}/u.test(message) && !/<(?:html|body|script|!doctype)\b/i.test(message)) {
     return localizeBackendMessage(message, localize);
   }
@@ -92,7 +96,7 @@ export function nativeFailureMessage(action, message = "", localize = formatMess
   if (/\p{Script=Han}/u.test(message) && !["文件操作失败", "原生操作超时，请重试", "操作失败"].includes(message)) {
     return localizeBackendMessage(message, localize);
   }
-  const names = { chooseFolder: "选择本机文件夹", chooseUploadFiles: "选择上传文件", uploadHostFiles: "上传本机文件", openHostPath: "打开本机文件", exportDiagnostics: "导出诊断包", appUpdate: "检查或安装应用更新", clipboardRead: "读取剪贴板", clipboardWrite: "写入剪贴板", refreshSession: "恢复工作台登录会话", notificationStatus: "读取系统通知状态", requestNotificationPermission: "请求系统通知权限", showNotification: "发送系统通知", openNotificationSettings: "打开系统通知设置" };
+  const names = { chooseFolder: "选择本机文件夹", chooseUploadFiles: "选择上传文件", uploadHostFiles: "上传本机文件", openHostPath: "打开本机文件", desktopFileAction: "打开本机文件", exportDiagnostics: "导出诊断包", appUpdate: "检查或安装应用更新", clipboardRead: "读取剪贴板", clipboardWrite: "写入剪贴板", refreshSession: "恢复工作台登录会话", notificationStatus: "读取系统通知状态", requestNotificationPermission: "请求系统通知权限", showNotification: "发送系统通知", openNotificationSettings: "打开系统通知设置" };
   const reason = /timeout|超时/i.test(message) ? "等待本机组件响应超时" : "本机组件没有返回可识别的原因";
   return localizeFailure(localize, errorText.native, names[action] || "执行本机操作", reason);
 }

@@ -31,11 +31,26 @@ if (args is ["prepare-update", "--json", "--stop"])
 }
 
 await AppUpdaterTests.Run();
+await CliUpdateTests.Run();
+if (args is ["--updater-tests"]) return;
 if (args is ["--app-updater-only"]) return;
 
 #if WINDOWS
 NativeInputTests.Run();
 TrayMenuTests.Run();
+// Use an in-memory data object to leave the developer's clipboard intact.
+using (var preview = new System.Drawing.Bitmap(2, 2))
+{
+    var data = new DataObject();
+    data.SetImage(preview);
+    data.SetText("https://example.com/image");
+    if (SharedClipboard.RichText(data) != null) throw new Exception("Image with a URL lost its image priority");
+    data.SetData("Biff8", false, new MemoryStream());
+    data.SetText("A\tB\r\n1\t2");
+    if (SharedClipboard.RichText(data) != "A\tB\r\n1\t2") throw new Exception("Spreadsheet preview took priority over cells without RTF");
+    data.SetData(DataFormats.UnicodeText, false, "");
+    if (SharedClipboard.RichText(data) != "") throw new Exception("Empty formatted cell fell back to its preview");
+}
 #endif
 
 var assertions = 0;
@@ -62,10 +77,65 @@ foreach (var (work, dpi) in new[] {
     Check(work.Contains(restored), "saved window is inaccessible after a monitor or DPI change");
 }
 Check(WindowLayout.Bounds(new(0, 0, 3840, 2080), 96, null).Width > 2500, "4K window stayed at a fixed 1280 pixels");
+Check(WindowLayout.Bounds(new(0, 0, 1920, 1040), 144, null).Width >= 1700, "1080p@150% initial window opened cramped");
 Check(WindowLayout.Bounds(new(0, 0, 3840, 2080), 192, new(100, 100, 1000, 700, 96, false)).Width == 2000,
     "restoring a user size did not account for the new monitor DPI");
 Console.WriteLine($"Windows window layout: {assertions} assertions passed.");
 assertions = 0;
+if (OperatingSystem.IsWindows())
+{
+    var updateTarget = Path.Combine(Path.GetTempPath(), "cage-update-guard-" + Guid.NewGuid());
+    Check(!UpdateInstaller.InstallationInProgress(updateTarget, false), "idle installation reported as updating");
+    var updateKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(updateTarget.ToUpperInvariant())));
+    using (new Mutex(false, @"Global\Cage.Update-" + updateKey))
+    {
+        Check(UpdateInstaller.InstallationInProgress(updateTarget, false), "App could start while its update transaction was open");
+        Check(!UpdateInstaller.InstallationInProgress(updateTarget, true), "updated App was blocked by its own update transaction");
+        Check(!UpdateInstaller.InstallationInProgress(updateTarget + "-other", false), "another installation folder was blocked");
+    }
+    Check(!UpdateInstaller.InstallationInProgress(updateTarget, false), "closed update transaction still blocked startup");
+    using (new Mutex(false, @"Global\Cage.Installation"))
+        Check(!UpdateInstaller.InstallationInProgress(updateTarget, false), "an installer for another folder or account blocked startup");
+    using (new Mutex(false, UpdateInstaller.FolderInstallationMutex(updateTarget)))
+    {
+        Check(UpdateInstaller.InstallationInProgress(updateTarget, false), "App could start while NSIS replaced its folder");
+        Check(UpdateInstaller.InstallationInProgress(updateTarget, true), "updated App started before NSIS released its folder");
+        Check(!UpdateInstaller.InstallationInProgress(updateTarget + "-other", false), "NSIS for another folder blocked startup");
+    }
+    using (new Mutex(false, UpdateInstaller.FolderInstallationMutex(Path.Combine(updateTarget, "resources", ".."))))
+        Check(UpdateInstaller.InstallationInProgress(updateTarget, false), "a lock named through '..' did not block its folder");
+    // NSIS is x86 and runs the helper with SysWOW64 Windows PowerShell 5.1.
+    var lockScript = Path.Combine(Path.GetTempPath(), "cage-lock-key-" + Guid.NewGuid().ToString("N") + ".ps1");
+    using (var resource = typeof(UpdateInstaller).Assembly.GetManifestResourceStream("Cage.InstallationFiles.ps1")!)
+    using (var output = File.Create(lockScript)) resource.CopyTo(output);
+    try
+    {
+        Func<string, string> nsisLockName = target =>
+        {
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.SystemX86), "WindowsPowerShell", "v1.0", "powershell.exe"))
+                { UseShellExecute = false, RedirectStandardOutput = true };
+            foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", lockScript, "-Operation", "lock-key", "-Target", target })
+                start.ArgumentList.Add(argument);
+            using var helper = System.Diagnostics.Process.Start(start)!;
+            var folderKey = helper.StandardOutput.ReadToEnd();
+            helper.WaitForExit();
+            return helper.ExitCode == 0 ? @"Global\Cage.Installation-" + folderKey : "helper exit " + helper.ExitCode;
+        };
+        var nsisTarget = Path.Combine(Path.GetTempPath(), "Cage 安装 " + Guid.NewGuid().ToString("N"));
+        var lockName = UpdateInstaller.FolderInstallationMutex(nsisTarget);
+        var dotted = Path.Combine(nsisTarget, "resources", "..");
+        var trailing = nsisTarget + Path.DirectorySeparatorChar;
+        var detour = Path.Combine(Path.GetDirectoryName(nsisTarget)!, ".", "other", "..", Path.GetFileName(nsisTarget));
+        foreach (var spelling in new[] { dotted, trailing, detour, nsisTarget.Replace('\\', '/') })
+            Check(UpdateInstaller.FolderInstallationMutex(spelling) == lockName, "launch guard named a different lock for " + spelling);
+        foreach (var spelling in new[] { nsisTarget, dotted, trailing })
+        {
+            var name = nsisLockName(spelling);
+            Check(name == lockName, $"NSIS and the launch guard named different locks for {spelling}: {name}");
+        }
+    }
+    finally { File.Delete(lockScript); }
+}
 Check(UpdatePolicy.IsWorkbench("http://localhost:4321/", 4321), "expected local origin rejected");
 Check(UpdatePolicy.AllowMicrophonePermission("http://localhost:4321/", 4321), "local workbench microphone permission rejected");
 foreach (var origin in new[] { "https://localhost:4321/", "http://localhost:4322/", "http://localhost.evil:4321/", "http://user@localhost:4321/", "http://127.0.0.1:4321/", "file:///C:/workbench.html" })
@@ -167,7 +237,13 @@ try
     Check(pendingRecovery != null, "updater accepted a partially restored installation");
     Check(pendingRecovery!.Contains(candidate) && pendingRecovery.Contains(backup), "recovery error omitted the preserved directories");
     Check(File.Exists(recoveryReceipt), "recovery validation removed the persistent receipt");
+    string? pendingUpdate = null;
+    try { UpdateRecovery.EnsureNoPendingTransaction(snapshotSource); }
+    catch (IOException error) { pendingUpdate = error.Message; }
+    Check(pendingUpdate != null && pendingUpdate.Contains(recoveryReceipt), "update started an installer that a pending receipt blocks");
+    Check(File.Exists(recoveryReceipt), "pending transaction check removed the persistent receipt");
     File.Delete(recoveryReceipt);
+    UpdateRecovery.EnsureNoPendingTransaction(snapshotSource);
     var rejectedMissingInstallation = false;
     try { ensureComplete.Invoke(null, [Path.Combine(integration, "missing installation")]); }
     catch (System.Reflection.TargetInvocationException error) when (error.InnerException is IOException) { rejectedMissingInstallation = true; }
@@ -219,6 +295,35 @@ try
         {
             File.WriteAllText(runningRelease, "release");
             foreach (var process in new[] { runningApp, runningChild })
+                if (!process.WaitForExit(5000)) { process.Kill(); process.WaitForExit(); }
+        }
+
+        // A candidate started after that check runs from the failed folder
+        // once detach has moved its program folders.
+        var detached = Path.Combine(integration, "detached application");
+        Directory.Move(running, detached);
+        var detachedRelease = Path.Combine(integration, "detached release");
+        var controllerInvoked = Path.Combine(backup, "resources", "controller-invoked");
+        using var detachedApp = System.Diagnostics.Process.Start(Backend.StartInfo(Path.Combine(detached, "SuperCage.exe"), "smoke-wait", detachedRelease))!;
+        using var detachedChild = System.Diagnostics.Process.Start(Backend.StartInfo(Path.Combine(detached, "resources", "cage.exe"), "smoke-wait", detachedRelease))!;
+        try
+        {
+            File.Delete(controllerInvoked);
+            await UpdateRecovery.StopDetachedCandidate(backup, detached, TimeSpan.FromMilliseconds(500));
+            Check(detachedApp.HasExited, "cleanup started while the candidate App ran from the failed folder");
+            Check(File.Exists(controllerInvoked), "rollback did not stop a controller the detached App may have restarted");
+            Check(!detachedChild.HasExited, "fixture did not keep a candidate process running past the wait");
+            File.WriteAllText(detachedRelease, "release");
+            await UpdateRecovery.StopDetachedCandidate(backup, detached, TimeSpan.FromSeconds(10));
+            Check(detachedChild.HasExited, "cleanup started before the detached candidate process exited");
+            File.Delete(controllerInvoked);
+            await UpdateRecovery.StopDetachedCandidate(backup, detached, TimeSpan.FromSeconds(10));
+            Check(!File.Exists(controllerInvoked), "rollback stopped the environment again with no candidate running");
+        }
+        finally
+        {
+            File.WriteAllText(detachedRelease, "release");
+            foreach (var process in new[] { detachedApp, detachedChild })
                 if (!process.WaitForExit(5000)) { process.Kill(); process.WaitForExit(); }
         }
     }
@@ -290,8 +395,7 @@ try
         Directory.CreateDirectory(Backend.Root);
         Environment.SetEnvironmentVariable("CAGE_UPDATE_RETRY_AT", retryAt);
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var failures = 0;
-        using var updater = new AppUpdater(state => { if (state.GetValueOrDefault("phase") as string == "failed" && Interlocked.Increment(ref failures) == 2) completion.TrySetResult(); }, () => throw new Exception("unexpected installation"), () => {}, () => "fixture-publisher");
+        using var updater = new AppUpdater(state => { if (state.GetValueOrDefault("phase") as string == "failed") completion.TrySetResult(); }, () => throw new Exception("unexpected installation"), () => {}, () => "fixture-publisher");
         updater.Handle("check");
         await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Check(updater.Handle("status").GetValueOrDefault("retryAt") as string == retryAt, "process-exit path lost retry deadline");

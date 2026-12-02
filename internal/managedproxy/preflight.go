@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/host"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/host"
 )
 
 var (
@@ -57,6 +57,28 @@ func preflightSocketPath(profile string) (sockPath, cleanupDir string, err error
 	return filepath.Join(dir, "control.sock"), dir, nil
 }
 
+// Mihomo's mixed listener binds both TCP and UDP to the same loopback port.
+// Hold both reservations until the caller is about to start the core.
+func reserveMixedPort() (int, func(), error) {
+	var lastErr error
+	for range 16 {
+		tcp, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			return 0, nil, err
+		}
+		udp, err := net.ListenPacket("udp4", tcp.Addr().String())
+		if err == nil {
+			return tcp.Addr().(*net.TCPAddr).Port, func() {
+				_ = tcp.Close()
+				_ = udp.Close()
+			}, nil
+		}
+		_ = tcp.Close()
+		lastErr = err
+	}
+	return 0, nil, lastErr
+}
+
 // StartPreflight starts an isolated Mihomo instance for s's route with
 // candidate DNS resolvers, a fresh loopback port, and one-time credentials.
 // The active profile's proxy configuration, control socket, and running core
@@ -76,21 +98,35 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	port, releasePort, err := reserveMixedPort()
 	if err != nil {
 		return nil, fmt.Errorf("无法为候选代理探测分配本机端口：%w", err)
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
+	defer releasePort()
 
-	workDir, err := os.MkdirTemp("", "cage-proxy-preflight-*")
+	// The config holds node credentials: keep it in the private profile, where
+	// SweepPreflight finds it if this process dies before cleanup.
+	if err := host.EnsurePrivateDir(Dir(profile)); err != nil {
+		return nil, err
+	}
+	workDir, err := os.MkdirTemp(Dir(profile), preflightDirPrefix+"*")
 	if err != nil {
 		return nil, err
 	}
-	cleanupWork := func() { _ = os.RemoveAll(workDir) }
+	// Protect the directory before the lock marks it as ours: on Windows this
+	// also hands an elevated launch's directory from Administrators to the user.
 	if err := host.EnsurePrivateDir(workDir); err != nil {
-		cleanupWork()
+		_ = os.RemoveAll(workDir)
 		return nil, err
+	}
+	owner, err := lockPreflightDir(workDir)
+	if err != nil {
+		_ = os.RemoveAll(workDir)
+		return nil, err
+	}
+	cleanupWork := func() {
+		_ = owner.Close()
+		_ = os.RemoveAll(workDir)
 	}
 
 	sockPath, sockCleanupDir, err := preflightSocketPath(profile)
@@ -148,10 +184,14 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 	host.HideCommandWindow(cmd)
 	cmd.Env = coreEnvironment(workDir)
 	cmd.Stdout, cmd.Stderr = logStream, logStream
+	releasePort()
 	if err := cmd.Start(); err != nil {
 		_ = logStream.Close()
 		cleanupFiles()
 		return nil, err
+	}
+	if err := recordPreflightCore(workDir, cmd.Process.Pid); err != nil {
+		diagnostics.Log("warn", "proxy", "preflight core record failed: "+err.Error())
 	}
 
 	done := make(chan struct{})
@@ -195,6 +235,14 @@ func StartPreflight(ctx context.Context, profile string, s Store) (*PreflightPro
 		case <-ticker.C:
 			lastErr = checkRunningSocket(ctx, sockPath, iface, candidate)
 			if lastErr == nil {
+				// /configs can still report a port after a UDP bind failure
+				// has caused Mihomo to close the matching TCP listener.
+				conn, err := (&net.Dialer{Timeout: 2 * time.Second}).DialContext(ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+				if err != nil {
+					lastErr = &coreError{stage: "preflight.listener", err: err}
+					continue
+				}
+				_ = conn.Close()
 				if err := host.ProtectFile(sockPath); err != nil {
 					cleanup()
 					return nil, &coreError{stage: "preflight.socket.protect", err: err}

@@ -12,18 +12,19 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"al.essio.dev/pkg/shellescape"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/containerenv"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/exitpolicy"
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/usererror"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/containerenv"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/usererror"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -230,7 +231,7 @@ func (s *Server) publishReport(report cage.SafetyReport) {
 }
 
 func (s *Server) safetyCheck(w http.ResponseWriter, r *http.Request) {
-	s.launchRequest(w, r, "safety", s.runSafetyCheck)
+	s.launchRequest(w, r, "safety", s.runManualSafetyCheck)
 }
 
 func (s *Server) pauseNetwork(w http.ResponseWriter, r *http.Request) {
@@ -306,14 +307,73 @@ func (s *Server) guestObservation(ctx context.Context, input map[string]any) (gu
 		return observation, err
 	}
 	command := "python3 -c " + shellescape.Quote(guestSafetyProbe) + " " + shellescape.Quote(base64.StdEncoding.EncodeToString(data))
-	output, err := s.guestControl(ctx, "exec bash -lc "+shellescape.Quote(command), "safety-probe")
+	started := time.Now()
+	var output []byte
+	if s.safetyProbeControl != nil {
+		output, err = s.safetyProbeControl(ctx, command)
+	} else {
+		output, err = s.guestControl(ctx, "exec bash -lc "+shellescape.Quote(command), "safety-probe")
+	}
 	if err != nil {
-		return observation, fmt.Errorf("客机检测未返回完整结果: %w", err)
+		probe := classifyGuestProbeError(ctx, err)
+		_ = diagnostics.New(s.profile).Record("warn", "safety-probe", fmt.Sprintf("stage=%v failure=%s exit=%d elapsed_ms=%d", input["stage"], probe.kind, probe.exit, time.Since(started).Milliseconds()))
+		return observation, probe
 	}
 	if err = json.Unmarshal(output, &observation); err != nil {
 		return observation, errors.New("客机检测返回格式无效")
 	}
 	return observation, nil
+}
+
+// guestProbeError names the link that kept a guest observation from
+// reporting. The probe runs over a fresh SSH connection with -q, so ssh
+// prints nothing of its own; exit status 255 is how it reports that the
+// connection or session ended before the probe's result arrived.
+type guestProbeError struct {
+	kind string // transport, timeout, cancelled, exit or other
+	exit int
+	err  error
+}
+
+func (e *guestProbeError) reason() string {
+	switch e.kind {
+	case "transport":
+		return "检测通道的 SSH 连接中断，退出码 255"
+	case "timeout":
+		return "等待检测结果超时"
+	case "cancelled":
+		return "检测已取消"
+	case "exit":
+		return fmt.Sprintf("检测程序退出码 %d", e.exit)
+	}
+	return e.err.Error()
+}
+
+func (e *guestProbeError) Error() string { return "客机检测未返回完整结果：" + e.reason() }
+func (e *guestProbeError) Unwrap() error { return e.err }
+
+func classifyGuestProbeError(ctx context.Context, err error) *guestProbeError {
+	probe := &guestProbeError{kind: "other", exit: -1, err: err}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		probe.exit = exit.ExitCode()
+	}
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded):
+		probe.kind = "timeout"
+	case ctx.Err() != nil || errors.Is(err, context.Canceled):
+		probe.kind = "cancelled"
+	case probe.exit == 255:
+		probe.kind = "transport"
+	case probe.exit >= 0:
+		probe.kind = "exit"
+	}
+	return probe
+}
+
+func guestProbeTransportLost(err error) bool {
+	var probe *guestProbeError
+	return errors.As(err, &probe) && probe.kind == "transport"
 }
 
 func (s *Server) browserObservation(ctx context.Context, cfg cage.Config, network bool) (browserObservation, error) {
@@ -323,11 +383,26 @@ func (s *Server) browserObservation(ctx context.Context, cfg cage.Config, networ
 	s.mu.Unlock()
 	body, _ := json.Marshal(map[string]any{"network": network, "timezone": cfg.Timezone})
 	data, err := s.guestAPI(ctx, token, "POST", "/audit", body)
-	if err != nil || json.Unmarshal(data, &observation) != nil {
-		return observation, errors.New("浏览器检测未返回完整结果，请更新或重启环境")
+	if err == nil && json.Unmarshal(data, &observation) != nil {
+		err = errors.New("浏览器返回的检测结果格式无效，请更新或重启环境")
+	}
+	if err != nil {
+		return observation, browserProbeError{err}
 	}
 	return observation, nil
 }
+
+// browserProbeError keeps the controller's own reason, such as a browser
+// that is still starting or a control channel that does not answer: each
+// calls for a different action.
+type browserProbeError struct{ err error }
+
+func (e browserProbeError) Error() string {
+	return "浏览器检测未返回完整结果：" + e.reason()
+}
+
+func (e browserProbeError) reason() string { return diagnostics.Redact(e.err.Error()) }
+func (e browserProbeError) Unwrap() error  { return e.err }
 
 // Retry only a transient network sample, before the failure drill. Settings and
 // policy failures retain their evidence; no request grants external access.
@@ -955,11 +1030,55 @@ func (s *Server) runSafetyCheck() (returned error) {
 	return nil
 }
 
+// isMaintenanceInstallJob names background download/install jobs during which
+// existing guest applications keep running and need the egress lease renewed.
+func isMaintenanceInstallJob(kind string) bool {
+	if strings.HasPrefix(kind, "desktop-app-install-") || strings.HasSuffix(kind, "-desktop-install") || strings.HasSuffix(kind, "-desktop-update") {
+		return true
+	}
+	switch kind {
+	case "environment-tools", "claude-desktop-install", "claude-desktop-update", "desktop-app-install", "desktop-app-update":
+		return true
+	default:
+		return false
+	}
+}
+
 // Monitoring renews a short host-owned lease without replaying the disruptive
 // failure drill. Lost supervision eventually closes existing guest connections.
 func (s *Server) networkMonitorBlockedLocked() bool {
 	job := s.jobs.snapshot()
-	return s.closing || s.networkPaused || (job.Running && job.Kind != "environment-tools" && job.Kind != "claude-desktop-install" && !strings.HasPrefix(job.Kind, "desktop-app-install-"))
+	return s.closing || s.networkPaused || (job.Running && !isMaintenanceInstallJob(job.Kind))
+}
+
+// keepNetworkAliveDuringInstall periodically renews the egress lease while a
+// long software download runs inside the operation lock, so other open apps
+// keep their network connections.
+func (s *Server) keepNetworkAliveDuringInstall(parent context.Context) func() {
+	monitorContext, stopMonitor := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(10 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-monitorContext.Done():
+				return
+			case <-ticker.C:
+				s.monitorSafety()
+			}
+		}
+	}()
+	return func() {
+		stopMonitor()
+		s.mu.Lock()
+		if s.monitorCancel != nil {
+			s.monitorCancel()
+		}
+		s.mu.Unlock()
+		<-done
+	}
 }
 
 func (s *Server) monitorSafety() {
@@ -1023,6 +1142,9 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	s.publishGate(state)
 	if state.Mode != cage.GateOpen || state.Report == nil {
 		timing.result = "gate_not_open"
+		if state.Mode == cage.GateClosed && !state.Fault {
+			timing.result, timing.gateRun, timing.gateEpoch = "gate_closed", state.RunID, state.Epoch
+		}
 		// A packet helper can reconnect before the next GUI status tick. Its
 		// gate stays closed until a fresh check, even though the helper never
 		// exited and the new receipt is already available.
@@ -1054,7 +1176,7 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		ip, err = probe(ctx, cfg)
 		timing.stage("exit_ip")
 		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && s.deferTimedOutExitProbe(ctx, client, state) {
+			if cage.ExitProbeTransient(err) && ctx.Err() == nil && s.deferTimedOutExitProbe(ctx, client, state) {
 				timing.result = "exit_timeout_retry"
 				return
 			}
@@ -1070,18 +1192,25 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 		}
 	}
 	if issue == "" {
-		guest, e := s.guestObservation(ctx, map[string]any{"stage": "environment", "timezone": cfg.Timezone})
-		timing.stage("guest_settings")
-		if e != nil || !guestSettingsMatch(guest, cfg) {
-			issue = "系统时区或语言的运行状态无法确认，请重新检测"
-			recoverable = e != nil
-		}
+		issue, recoverable = s.monitorGuestSettings(ctx, cfg, timing)
 	}
 	if issue == "" {
 		browser, e := s.browserObservation(ctx, cfg, false)
+		if e != nil {
+			s.closeIdleBrowserConnections()
+			timing.stage("browser_settings_retry")
+			select {
+			case <-ctx.Done():
+			case <-time.After(guestProbeRetryDelay):
+				browser, e = s.browserObservation(ctx, cfg, false)
+			}
+		}
 		timing.stage("browser_settings")
 		if e != nil {
 			issue = "浏览器时区或语言的运行状态无法确认，请重新检测"
+			if probe, ok := errors.AsType[browserProbeError](e); ok {
+				issue += "。原因：" + probe.reason()
+			}
 			recoverable = true
 		} else if mismatch := browserSettingsMismatch(browser, cfg); mismatch != "" {
 			issue = "浏览器配置检查未通过：" + mismatch
@@ -1092,6 +1221,38 @@ func (s *Server) monitorSafetyWithProbe(probe func(context.Context, cage.Config)
 	}
 	s.finishSafetyObservation(ctx, client, state, ip, issue, recoverable)
 	timing.stage("finish_observation")
+}
+
+const guestProbeRetryDelay = 500 * time.Millisecond
+
+// monitorGuestSettings reads the guest's time zone and language back. The
+// probe only reads, so an SSH connection that ended before it reported gets
+// one fresh connection before the gate closes. Any other failure, or a
+// second lost connection, closes the gate as before.
+func (s *Server) monitorGuestSettings(ctx context.Context, cfg cage.Config, timing *monitorTiming) (issue string, recoverable bool) {
+	input := map[string]any{"stage": "environment", "timezone": cfg.Timezone}
+	guest, err := s.guestObservation(ctx, input)
+	if guestProbeTransportLost(err) {
+		timing.stage("guest_settings_transport_lost")
+		select {
+		case <-ctx.Done():
+		case <-time.After(guestProbeRetryDelay):
+			guest, err = s.guestObservation(ctx, input)
+		}
+	}
+	timing.stage("guest_settings")
+	var probe *guestProbeError
+	switch {
+	// An unclassified failure's reason is raw command error text, which
+	// does not belong in the gate's close reason.
+	case errors.As(err, &probe) && probe.kind != "other":
+		return "系统时区或语言的运行状态无法确认：" + probe.reason() + "。请重新检测", true
+	case err != nil:
+		return "系统时区或语言的运行状态无法确认，请重新检测", true
+	case !guestSettingsMatch(guest, cfg):
+		return "系统时区或语言的运行状态无法确认，请重新检测", false
+	}
+	return "", false
 }
 
 // Keep the already granted lease unchanged while retrying a timed-out exit

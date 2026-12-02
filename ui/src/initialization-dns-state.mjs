@@ -40,6 +40,7 @@ export function dnsEndpointStatusText(endpoint, tr) {
   }
   if (endpoint.status === "connection") {
     if (endpoint.detail === "tls") return tr("TLS 握手失败");
+    if (endpoint.detail === "interface") return tr("本机网卡无法连接节点");
     if (endpoint.detail === "timeout") return tr("连接超时");
     return tr("连接失败");
   }
@@ -68,4 +69,21 @@ export function buildSettingsPayload(saved, draft) {
     dns_fallback_urls: cleanFallbackLines(draft.dns_fallback_urls),
     dns_public_fallback: Boolean(draft.dns_public_fallback),
   };
+}
+
+// A preset only edits the draft. Saving and testing remain explicit actions.
+export const dnsPresets = [
+  ["Quad9", "https://9.9.9.9/dns-query"],
+  ["Quad9", "https://149.112.112.112/dns-query"],
+  ["AdGuard DNS", "https://dns.adguard-dns.com/dns-query"],
+  ["OpenDNS", "https://doh.opendns.com/dns-query"],
+];
+
+export function showAlternativeDNSHint(result) {
+  if (!result || result.ok || result.node_failure) return false;
+  const endpoints = result.endpoints || [];
+  if (!endpoints.every(e => e.status === "connection" && e.detail === "tls")) return false;
+  const hosts = endpoints.map(e => e.host);
+  return hosts.some(h => ["1.1.1.1", "cloudflare-dns.com"].includes(h)) &&
+    hosts.some(h => ["8.8.8.8", "dns.google"].includes(h));
 }

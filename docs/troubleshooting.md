@@ -132,13 +132,19 @@ SuperCage 在配置目录旁建立内部传输目录（默认为 `%USERPROFILE%\
 | 命中大陆网段或定位为中国大陆 | 切换到非大陆出口；静态 IP 和不限地区均不能绕过。若怀疑归属错误，保留检查报告及出口信息供核查。 |
 | 代理不可用、核心未就绪 | 在代理页重新应用节点，或到“诊断”查看核心状态并重启 SuperCage 核心。 |
 | TLS / gRPC 节点持续握手超时（核心日志报 `connect error: context deadline exceeded`） | Go 1.26 构建的内置核心默认发送较大的后量子 TLS ClientHello；未设置 `client-fingerprint` 的 VMess/VLESS/Trojan 等节点可尝试在节点 YAML 中添加 `client-fingerprint: safari` 或 `firefox` 后重新导入并应用，详见[TLS 节点无 client-fingerprint 时握手超时](guide/network.md#tls-节点无-client-fingerprint-时握手超时)。 |
+| 出口检查报 TLS 握手中断（EOF），节点测速正常 | 出口检测只接受公网 IPv4，节点出口只能访问 IPv6 地址时也可能这样中断。先向代理服务商确认节点提供 IPv4 出口，或更换节点；详见[节点出口只能访问 IPv6 地址](guide/network.md#节点出口只能访问-ipv6-地址)。 |
 | 端口已占用 | 在代理“诊断”中为 SuperCage 选择未占用的独立端口。无需终止本机其他代理。修改端口需要重启环境。 |
 | 已测得出口 IP，但位置查询失败 | SuperCage 会在某家定位服务失败时尝试下一家；请重试或更换节点。所有模式都须确认非大陆出口；手动时区、语言、静态 IP 和不限地区均不能跳过国家或地区检查。 |
 | 代理基础设施 DNS 不可用 | 确认主机能访问 Cloudflare 或阿里 DoH；SuperCage 会并行尝试二者。业务 DNS 设置不改变节点域名的启动解析。 |
 | 已暂停或检查报告过期 | 确认配置后重新检查。关键项通过才会恢复外网。 |
 | 主机网络切换后暂时离线 | 等待 SuperCage 重新绑定当前物理网卡并完成检查；若曾手动暂停，仍需主动重检。 |
+| Windows 上出口检查报“本机网卡连接代理节点失败”，或加密 DNS 测试显示“本机网卡无法连接节点” | 内置代理核心经物理网卡连接节点时被 Windows 拒绝（核心日志为 `connectex: The requested address is not valid in its context`，Winsock 错误 10049）。如这条核心日志来自所选节点，更换加密 DNS 端点、开启 TLS ClientHello 分段或修改 `client-fingerprint` 都不会有帮助。可在“诊断”中重启 SuperCage 核心，或重新连接当前网络、改用有线网络后重试；也请确认节点域名没有被本机 hosts 或 DNS 解析为 `0.0.0.0`。仍失败时导出诊断包反馈。 |
 
 位置查询通过所选代理，依次向 ipwho.is、IP.SB、ipwhois.app、GeoJS 和 ipapi.co 发送已经测得的出口 IP，取得有效位置后立即停止。每家最多等待 8 秒，五家串行查询最多约 40 秒，也受当前检查的剩余时间限制；所有服务都失败时不会改用直连。若在“设置 → 网络与代理”中显式开启了“出口位置查询备用服务 ipinfo.io”（默认关闭），五家都失败后还会经所选代理向 ipinfo.io 发送同一出口 IP，最多再等 8 秒；它的结果只用于国家或地区判断，界面显示两位代码，州、省和城市留空，按州、省或城市限定的出口规则此时仍保持外网关闭。
+
+定位服务返回 ASN、网络组织或运营商时，工作台的出口结果会一并显示。需要查看 VPN、住宅代理或数据中心等分类时，从 [IP2Proxy LITE](https://lite.ip2location.com/ip2proxy-lite) 或 IP2Proxy 商业数据库下载解压后的 BIN，将其命名为 `IP2PROXY.BIN` 并放在当前配置文件旁（默认是 `~/.super-cage/config.json`），然后在“设置 → 网络与代理”中重新验证出口。SuperCage 只用已测得的出口 IP 本地查表。分类字段因数据库版本、覆盖范围和更新日期而异，缺失时显示“未知”。这些信息用于排查，联网准入仍以实时出口和隔离检查为准。
+
+本地读取使用 [IP2Proxy Go SDK](https://github.com/ip2location/ip2proxy-go)（MIT 许可）。数据库及更新由用户自行获取，适用相应的数据许可。
 
 离线时可以继续使用终端、共享文件和 Linux 环境中的本地服务。绿色盾牌表示当前状态与检查通过，不能推导账户资格或平台风险。
 
@@ -165,6 +171,8 @@ Desktop 中的 Google 登录和外部链接会在 SuperCage 浏览器中打开�
 ## Claude 登录或请求失败
 
 SuperCage 不自动读取主机上的 Claude 登录。请在 SuperCage 终端运行 `claude`，按提示在 SuperCage 浏览器中完成授权；需要手动打开时复制完整授权链接到 SuperCage 地址栏。
+
+网页授权受阻时，先记录是验证框没有加载、手动验证后反复回到验证框，还是返回 Claude 后出现账号或地区提示。公开反馈时遮盖完整 Cloudflare Ray ID。[按网页登录阶段排查](guide/troubleshooting.md#网页登录停在哪一步)
 
 确认工作台的关键检查通过，再核对账户本身的使用资格与 Claude 返回的错误。能打开登录页只证明页面可访问，完成授权和一次真实模型请求才算这条使用路径成功。反馈时保留错误类型，遮盖邮箱、授权链接、令牌和会话信息。
 
@@ -199,6 +207,8 @@ SuperCage 不自动读取主机上的 Claude 登录。请在 SuperCage 终端运
 打开“设置 → 环境与恢复 → 日志与诊断”，点击“导出诊断包”，选择本机保存位置。macOS、Windows 和 Linux 使用相同入口；环境停止时也能导出本机日志。诊断包不会自动上传。
 
 日志写入前自动遮盖常见密码、令牌、认证头、网址、邮箱、IP 和本机路径；主机日志最多 40 MiB，环境内 SuperCage 服务日志预算 10 MiB，最多保留 14 天。诊断包包含脱敏日志、版本和收集状态，不收集终端内容、项目文件或完整配置。已有环境的日志配置随环境组件更新生效。
+
+回查某次断网时，请按故障时间定位事件，再核对最近安全检查的生成时间。[对照诊断包中的时间字段](guide/troubleshooting.md#导出诊断与反馈)
 
 若应用界面无法打开，可运行 `cage diagnostics --json /absolute/path/cage-diagnostics.zip`。macOS 应用内的命令位于 `SuperCage.app/Contents/Resources/cage`，Windows 位于安装目录的 `resources\cage.exe`，Linux 位于应用目录的 `cage`。控制服务无法连接时仍可导出本机日志；文件必须保存到本机的绝对路径。技术细节见[故障排查与诊断](guide/troubleshooting.md)。
 

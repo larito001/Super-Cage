@@ -20,6 +20,26 @@ export function canDeleteDesktop(catalog) {
   return Boolean(catalog?.supported) && visibleDesktopCount(catalog) > 0;
 }
 
+export function isMultiDesktopMode(catalog) {
+  return Boolean(catalog?.supported) && visibleDesktopCount(catalog) > 1;
+}
+
+export function soleDesktopInstance(catalog) {
+  if (isMultiDesktopMode(catalog)) return null;
+  const instances = catalog?.instances ?? catalog?.accounts ?? [];
+  if (hasDefaultDesktop(catalog)) {
+    return instances.find((item) => item.id === "default") || { id: "default", number: 0, label: "" };
+  }
+  return instances.find((item) => item.id !== "default") || null;
+}
+
+export function flatDesktopTooltip(instance, defaultLabel = "默认 Desktop") {
+  if (!instance) return "Claude Desktop";
+  const label = (instance.label || "").trim();
+  const hasDetail = Boolean(instance.number > 0 || (label && label !== defaultLabel && label !== "默认 Desktop"));
+  return hasDetail ? `Claude Desktop · ${desktopTitle(instance)}` : "Claude Desktop";
+}
+
 export function mergedDefaultInstance(catalog) {
   const target = catalog?.redirects?.default;
   if (!target) return null;
@@ -67,6 +87,29 @@ export function desktopClipboardState({ ready, focused, visible, windowVisible, 
     connected,
     pollingVisible: Boolean(connected && visible && windowVisible),
   };
+}
+
+// Guest PulseAudio mixes playback and captures microphone input across the
+// whole environment (default Desktop, numbered account Desktops, account
+// browsers, and plugin desktop apps), so viewing an isolated Desktop pane
+// keeps the workbench speaker and microphone bridges active (#1290).
+export function workbenchAudioEnabled({
+  running,
+  storageRecovery,
+  environmentUpdateRequired,
+  connectionError,
+}) {
+  return Boolean(
+    running && !storageRecovery && !environmentUpdateRequired && !connectionError,
+  );
+}
+
+// The workbench's own clipboard connection gives way to the desktop in front,
+// which opens its own: both share one backend slot, and each connecting
+// would take it from the other again and again.
+export function workbenchYieldsClipboard({ accountDesktopShown, managementPage, page, pluginDesktopRunning }) {
+  if (accountDesktopShown) return true;
+  return managementPage === "plugin-view" && page?.kind === "desktop-app" && Boolean(pluginDesktopRunning?.[page.key]);
 }
 
 export function desktopMergeNoticeTarget(previousRedirect, catalog) {

@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/hostproxy"
-	"github.com/sylvinus/agent-vm/internal/version"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 	"golang.org/x/mod/semver"
 )
 
@@ -224,12 +224,21 @@ func (s *Server) hostToolsView() hostToolsView {
 			}
 		}
 	}
-	view.Plugins = []hostPluginView{{Name: hostCommandsPlugin, BuiltIn: true, Supported: true, Enabled: !slices.Contains(off, hostCommandsPlugin),
+	grants := s.hostGrantStore()
+	view.Plugins = []hostPluginView{{
+		Name:           hostCommandsPlugin,
+		BuiltIn:        true,
+		Kind:           hostbridge.KindHost,
+		Supported:      true,
+		Enabled:        !slices.Contains(off, hostCommandsPlugin),
 		Providers:      hostPluginProvidersMap(prefs, hostCommandsPlugin),
-		AlwaysProjects: s.hostGrantStore().projects(),
-		Loaded:         tools != nil && tools.serving && !slices.Contains(off, hostCommandsPlugin), Permissions: []string{"commands"},
-		Tools:   []hostbridge.ToolInfo{{Name: "run_command"}, {Name: "command_job"}},
-		Prompts: (hostbridge.Command{}).PromptList()}}
+		Always:         grants.allowed(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions),
+		AlwaysProjects: grants.projects(),
+		Loaded:         tools != nil && tools.serving && !slices.Contains(off, hostCommandsPlugin),
+		Permissions:    hostCommandsPermissions,
+		Tools:          hostbridge.CommandToolInfos(true, true),
+		Prompts:        (hostbridge.Command{AllowAnyDir: true}).PromptList(),
+	}}
 	entries, _ := os.ReadDir(view.Directory)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var installedNames []string
@@ -253,7 +262,7 @@ func (s *Server) hostToolsView() hostToolsView {
 			Source:      hostbridge.LoadSource(pluginDir),
 			Categories:  hostbridge.ShownCategories(manifest.Categories),
 			Permissions: manifest.Permissions, Kind: manifest.Kind, Contributes: hostContributes(manifest.Contributes),
-			Default: isDefault, DefaultUpdate: s.defaultPluginUpdateVersion(manifest.Name, manifest.Version),
+			Default: isDefault, DefaultUpdate: defaultPluginUpdateVersion(manifest.Name, manifest.Version),
 			Supported: manifest.Supported() && unavailable == "", Icon: manifest.Icon != "",
 			Enabled:   !slices.Contains(off, entry.Name()),
 			Providers: hostPluginProvidersMap(prefs, entry.Name())}
@@ -290,7 +299,7 @@ func (s *Server) hostToolsView() hostToolsView {
 	// The market is the one place plugins are offered: a copy shipped with
 	// the application would fall behind it and be installed in its place.
 	view.Catalog = []hostCatalogView{}
-	view.DismissedDefaults = s.dismissedDefaultPluginViews(installedNames)
+	view.DismissedDefaults = s.bundledPlugins().dismissedViews(installedNames)
 	return view
 }
 
@@ -429,9 +438,11 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 	grants := s.hostGrantStore()
 	if name == hostCommandsPlugin {
 		if always {
-			// Commands are allowed for good one project at a time, here as in
-			// the dialog; Windows's dialog has no such choice, so this is the
-			// way there.
+			if project == "" {
+				return grants.grant(hostGrantPlugin+hostCommandsPlugin, hostCommandsPermissions)
+			}
+			// Legacy per-project grant path remains supported when a specific
+			// open project folder is passed.
 			real, ok := s.hostToolProject(project)
 			if !ok {
 				return errors.New("请选择一个已打开的项目")
@@ -440,7 +451,7 @@ func (s *Server) setHostPluginAlways(name, project string, always bool) error {
 		}
 		var err error
 		if project == "" {
-			err = grants.revokeProjects()
+			err = errors.Join(grants.revokePlugin(hostCommandsPlugin), grants.revokeProjects())
 		} else {
 			err = grants.revoke(hostGrantProject + project)
 		}
@@ -615,12 +626,18 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Install != "" {
 		if err := s.installFromMarket(r.Context(), body.Install, body.Replace); err != nil {
+			if ready || !s.hostToolsView().Enabled {
+				s.ensureHostTools()
+			}
 			requestError(w, errors.New("插件安装失败："+err.Error()))
 			return
 		}
 	}
 	if body.RestoreDefault != "" {
-		if err := s.restoreDefaultPlugin(body.RestoreDefault, body.Replace); err != nil {
+		if err := s.bundledPlugins().restore(body.RestoreDefault, body.Replace); err != nil {
+			if ready || !s.hostToolsView().Enabled {
+				s.ensureHostTools()
+			}
 			requestError(w, errors.New("默认插件安装失败："+err.Error()))
 			return
 		}
@@ -629,6 +646,9 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		// Stop the plugin's program before its folder moves.
 		s.closeHostTools()
 		if err := s.removeHostPlugin(body.Remove); err != nil {
+			if ready || !s.hostToolsView().Enabled {
+				s.ensureHostTools()
+			}
 			requestError(w, err)
 			return
 		}
@@ -637,7 +657,7 @@ func (s *Server) setHostTools(w http.ResponseWriter, r *http.Request) {
 		_ = s.clearHostPluginProviders(body.Remove)
 		_ = s.hostGrantStore().revokePlugin(body.Remove)
 		s.forgetPluginSettings(body.Remove)
-		s.markDefaultPluginDismissed(body.Remove, true)
+		s.bundledPlugins().markDismissed(body.Remove, true)
 	}
 	// Reloading one named plugin replaces only that plugin in place when host
 	// tools are already running, leaving other plugins and in-flight calls intact.

@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sylvinus/agent-vm/internal/exitpolicy"
-	"github.com/sylvinus/agent-vm/internal/managedproxy"
+	"github.com/Lee-xeo/Claude-Cage/internal/exitpolicy"
+	"github.com/Lee-xeo/Claude-Cage/internal/managedproxy"
 )
 
 func TestDesktopCatalogUsesStableNumbersWithoutStartingGuest(t *testing.T) {
@@ -443,6 +443,8 @@ func TestLinuxAccountDesktopScriptWiresPortalAndIsolatedInput(t *testing.T) {
 		`printf '%s\n' "$!" > "$XDG_RUNTIME_DIR/xsettings.pid"`,
 		`"$XDG_RUNTIME_DIR/base-display-scale"`,
 		`"$XDG_RUNTIME_DIR/xsettings.fixed"`,
+		`/usr/local/bin/cage-display-governor &`,
+		`Gtk/EnableAnimations 0`,
 	} {
 		if !strings.Contains(linuxAccountDesktop, want) {
 			t.Fatalf("linux-account-desktop.sh missing %q", want)

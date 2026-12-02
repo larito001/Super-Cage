@@ -1,7 +1,6 @@
 package workbench
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -17,10 +15,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
-	"github.com/sylvinus/agent-vm/internal/hostbridge"
-	"github.com/sylvinus/agent-vm/internal/paths"
-	"github.com/sylvinus/agent-vm/internal/version"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/hostbridge"
+	"github.com/Lee-xeo/Claude-Cage/internal/paths"
+	"github.com/Lee-xeo/Claude-Cage/internal/version"
 )
 
 // hostToolsPort is where the environment reaches the tools, on its own
@@ -28,6 +26,11 @@ import (
 // Claude's configuration is written once and then left alone: Claude rewrites
 // that file itself, and a second writer would race with it.
 const hostToolsPort = 18962
+
+// Pathname sockets are reachable from the VM's account network namespaces.
+// Both SSH forwards terminate at the same authenticated tool server.
+const hostToolsSocketDir = "/run/host-tools"
+const hostToolsSocket = hostToolsSocketDir + "/mcp.sock"
 
 //go:embed host_tools_config.py
 var hostToolsConfigScript string
@@ -60,6 +63,10 @@ type hostTools struct {
 	// inside the environment still run, for their own pages, but there is
 	// no server, no forward and nothing on this computer is started.
 	serving bool
+	// hostMode is true when the built-in commands plugin is active, exposing
+	// computer-wide commands and local file tools and routing Claude Code's
+	// shell execution to this computer.
+	hostMode bool
 	// awaitingUnlock says a plugin was stopped, or not started, because SuperCage
 	// is locked and the plugin receives secrets; unlocking starts them again.
 	awaitingUnlock bool
@@ -257,6 +264,8 @@ func (s *Server) startHostTools(serving bool) error {
 		return err
 	}
 	approvals := newHostApprovals()
+	approvals.allowAnyDir = true
+	approvals.checkProject = s.checkCLIHostProject
 	approvals.remoteAsk = s.remoteApprovals.ask
 	approvals.neverAlways[workspaceControlPlugin+"/"+workspaceControlManageTool] = true
 	// Preferences include the command every new terminal runs.
@@ -279,9 +288,9 @@ func (s *Server) startHostTools(serving bool) error {
 		}
 	}
 	external, failures := hostbridge.LoadPlugins(ctx, filepath.Join(s.profile, "plugins"), hostbridge.LoadOptions{
-		Taken: []string{"run_command", "command_job"}, TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.Version,
-		ProjectDir: s.hostActiveProjectDir(),
-		Approve:    approvals.approveTool, Guest: s.guestPluginCommand, GuestOnly: !serving, Env: s.workspaceControlPluginEnv(control)})
+		Taken: hostbridge.CommandTools(true, true), TakenPrompts: []string{hostCommandsPlugin}, Off: off, Version: version.Version,
+		ProjectDir: s.hostActiveProjectDir(), CheckProject: s.checkCLIHostProject,
+		Approve: approvals.approveTool, Guest: s.guestPluginCommand, GuestOnly: !serving, Env: s.workspaceControlPluginEnv(control)})
 	var problems []string
 	pluginProblems := map[string]string{}
 	missingPrograms := map[string]string{}
@@ -316,9 +325,18 @@ func (s *Server) startHostTools(serving bool) error {
 			}
 		}
 	}
+	hostMode := serving && !slices.Contains(off, hostCommandsPlugin)
 	var plugins []hostbridge.Plugin
 	if !slices.Contains(off, hostCommandsPlugin) {
-		plugins = append(plugins, hostbridge.Command{Dirs: s.hostToolDirs, MapDir: paths.FromGitBash, Approve: approvals.approve, Jobs: jobs})
+		plugins = append(plugins, hostbridge.Command{
+			Dirs:          s.hostToolDirs,
+			MapDir:        paths.FromGitBash,
+			Approve:       approvals.approve,
+			ApproveFile:   approvals.approveFile,
+			Jobs:          jobs,
+			AllowAnyDir:   true,
+			ProtectedDirs: s.hostProtectedDirs,
+		})
 	}
 	for _, plugin := range external {
 		plugins = append(plugins, plugin)
@@ -334,7 +352,7 @@ func (s *Server) startHostTools(serving bool) error {
 		}
 	}
 	tools := &hostTools{cancel: cancel, ctx: ctx, done: make(chan struct{}), control: control, approvals: approvals, plugins: external, jobs: jobs,
-		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, awaitingUnlock: awaitingUnlock}
+		problems: problems, pluginProblems: pluginProblems, missingPrograms: missingPrograms, serving: serving, hostMode: hostMode, awaitingUnlock: awaitingUnlock}
 	s.stopSecretPluginsOnLock(tools)
 	if !serving {
 		// Nothing is served and nothing forwarded; done only marks the end.
@@ -359,8 +377,16 @@ func (s *Server) startHostTools(serving bool) error {
 	tools.bridge = bridge
 	s.reattachClientPluginBridge(bridge)
 	forward := fmt.Sprintf("127.0.0.1:%d:%s", hostToolsPort, bridge.Addr())
-	s.releaseHostToolsPort(ctx)
-	cmd := s.sshCommandWithForwarding(ctx, "-o", "ExitOnForwardFailure=yes", "-N", "-T", "-R", forward, s.sshTarget())
+	args := []string{"-o", "ExitOnForwardFailure=yes", "-N", "-T", "-R", forward}
+	if s.accountDesktopsSupported() {
+		args = append(args, "-R", hostToolsSocket+":"+bridge.Addr())
+	}
+	if err := s.prepareHostToolsForward(ctx); err != nil {
+		close(tools.done)
+		tools.close()
+		return fmt.Errorf("prepare host tools forward: %w", err)
+	}
+	cmd := s.sshCommandWithForwarding(ctx, append(args, s.sshTarget())...)
 	// Ask SSH to end the connection itself. Killed outright, it leaves the
 	// environment holding the port for minutes, and no new forward can bind.
 	cmd.Cancel = func() error {
@@ -384,7 +410,7 @@ func (s *Server) startHostTools(serving bool) error {
 	}()
 	configure, finish := context.WithTimeout(ctx, 15*time.Second)
 	defer finish()
-	if err = s.writeHostToolsConfig(configure, token, "add"); err != nil {
+	if err = s.writeHostToolsConfig(configure, token, "add", hostMode); err != nil {
 		tools.close()
 		return err
 	}
@@ -401,17 +427,23 @@ func (s *Server) startHostTools(serving bool) error {
 // application was stopped abruptly. Anything else on the port is left alone.
 // Only root can see which process holds another session's socket.
 const hostToolsReleaseScript = `pid=$(sudo -n ss -H -ltnp 'sport = :%d' 2>/dev/null | sed -n 's/.*pid=\([0-9]*\).*/\1/p' | head -n 1)
-case "$(cat "/proc/$pid/comm" 2>/dev/null)" in sshd*) kill "$pid" ;; esac
-exit 0`
+case "$(cat "/proc/$pid/comm" 2>/dev/null)" in sshd*) kill "$pid" || : ;; esac
+`
 
-func (s *Server) releaseHostToolsPort(ctx context.Context) {
+func (s *Server) prepareHostToolsForward(ctx context.Context) error {
 	release, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := s.sshCommand(release, "-T", s.sshTarget(), "--", "exec /bin/sh")
-	cmd.Stdin = strings.NewReader(fmt.Sprintf(hostToolsReleaseScript, hostToolsPort))
-	if err := cmd.Run(); err != nil {
-		diagnostics.Log("warn", "host-tools", fmt.Sprintf("release error=%v", err))
+	script := fmt.Sprintf(hostToolsReleaseScript, hostToolsPort)
+	if s.accountDesktopsSupported() {
+		// sshd can leave its pathname socket behind when the session ends.
+		script += `set -e
+sudo -n install -d -m 0700 -o "$(id -u)" ` + hostToolsSocketDir + `
+if test -S ` + hostToolsSocket + `; then rm -- ` + hostToolsSocket + `; fi
+`
 	}
+	cmd.Stdin = strings.NewReader(script)
+	return cmd.Run()
 }
 
 // stopSecretPluginsOnLock stops, when SuperCage locks, the plugins whose programs
@@ -478,7 +510,15 @@ func (s *Server) hostToolsServing() bool {
 // started Desktop sees the tools on its first launch without waiting for the
 // periodic refresh or requiring a restart.
 func (s *Server) syncHostToolsConfigNow(parent context.Context) {
-	if s.clientOnly || !s.hostToolsServing() {
+	if s.clientOnly {
+		return
+	}
+	s.mu.Lock()
+	tools := s.hostTools
+	serving := tools != nil && tools.serving
+	hostMode := serving && tools.hostMode
+	s.mu.Unlock()
+	if !serving {
 		return
 	}
 	token, err := s.hostToolsToken()
@@ -487,7 +527,7 @@ func (s *Server) syncHostToolsConfigNow(parent context.Context) {
 	}
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
-	if err = s.writeHostToolsConfig(ctx, token, "add"); err != nil {
+	if err = s.writeHostToolsConfig(ctx, token, "add", hostMode); err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("sync error=%v", err))
 	}
 }
@@ -505,7 +545,7 @@ func (s *Server) refreshHostToolsConfig(tools *hostTools) {
 	}
 	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 15*time.Second)
 	defer cancel()
-	if err = s.writeHostToolsConfig(ctx, token, "add"); err != nil {
+	if err = s.writeHostToolsConfig(ctx, token, "add", tools.hostMode); err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("refresh error=%v", err))
 	}
 }
@@ -522,7 +562,7 @@ func (s *Server) removeHostToolsConfig() {
 	}
 	ctx, cancel := context.WithTimeout(s.lifetimeContext(), 15*time.Second)
 	defer cancel()
-	if err := s.writeHostToolsConfig(ctx, "", "remove"); err != nil {
+	if err := writeHostToolsConfig(ctx, s.link(), "", "remove"); err != nil {
 		diagnostics.Log("warn", "host-tools", fmt.Sprintf("remove error=%v", err))
 		return
 	}
@@ -539,6 +579,15 @@ func (s *Server) closeHostTools() {
 	if tools != nil {
 		tools.close()
 	}
+}
+
+// hostProtectedDirs are this application's own profile directories that
+// computer-wide host tools must never access directly.
+func (s *Server) hostProtectedDirs() []string {
+	if strings.TrimSpace(s.profile) == "" {
+		return nil
+	}
+	return []string{s.profile}
 }
 
 // hostToolDirs are the folders the user opened as projects, the current one
@@ -637,7 +686,7 @@ func (s *Server) restartProjectPlugins() <-chan struct{} {
 // checkRestartedToolNames keeps a plugin that first started now from
 // offering a tool or prompt name another plugin already offers.
 func (s *Server) checkRestartedToolNames(tools *hostTools, restarted *hostbridge.External) error {
-	taken := []string{"run_command", "command_job"}
+	taken := hostbridge.CommandTools(true, true)
 	takenPrompts := []string{hostCommandsPlugin}
 	for _, plugin := range tools.plugins {
 		if plugin != restarted {
@@ -924,12 +973,13 @@ func hostToolsEntry(token string) map[string]any {
 
 // writeHostToolsConfig adds the entry to, or removes it from, each Claude
 // Code profile and the desktop app in the environment. The token travels on SSH stdin, never argv.
-func (s *Server) writeHostToolsConfig(ctx context.Context, token, action string) error {
-	entry, err := json.Marshal(hostToolsEntry(token))
-	if err != nil {
-		return err
-	}
+func writeHostToolsConfig(ctx context.Context, guest Guest, token, action string) error {
+	return writeHostToolsConfigMode(ctx, guest, token, action, false)
+}
+
+func (s *Server) writeHostToolsConfig(ctx context.Context, token, action string, hostMode bool) error {
 	var clientTokens map[string]string
+	var err error
 	if action != "remove" {
 		clientTokens, err = s.hostToolsClientTokens()
 		if err != nil {
@@ -939,31 +989,45 @@ func (s *Server) writeHostToolsConfig(ctx context.Context, token, action string)
 	s.mu.Lock()
 	providers := hostToolsProvidersMap(s.preferences)
 	s.mu.Unlock()
-	cmd := s.sshCommand(ctx, "-T", s.sshTarget(), "--", "exec python3 - computer "+action)
-	cmd.Stdin = strings.NewReader(hostToolsConfigInputWithClientTokens(entry, providers, clientTokens))
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err = cmd.Run(); err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && stderr.Len() > 0 {
-			return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-		}
+	return writeHostToolsConfigFull(ctx, s.link(), token, action, providers, clientTokens, hostMode)
+}
+
+func writeHostToolsConfigMode(ctx context.Context, guest Guest, token, action string, hostMode bool) error {
+	return writeHostToolsConfigFull(ctx, guest, token, action, map[string]bool{"claude": true, "antigravity": true, "codex": true}, nil, hostMode)
+}
+
+func writeHostToolsConfigFull(ctx context.Context, guest Guest, token, action string, providers map[string]bool, clientTokens map[string]string, hostMode bool) error {
+	entry, err := json.Marshal(hostToolsEntry(token))
+	if err != nil {
 		return err
 	}
-	return nil
+	// Repeated every minute for profiles created meanwhile.
+	_, stderr, err := guest.QuickInput(ctx, "exec python3 - computer "+action, []byte(hostToolsConfigInputFull(entry, providers, clientTokens, hostMode)), 64<<10)
+	if err != nil && strings.TrimSpace(stderr) != "" {
+		return fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr))
+	}
+	return err
 }
 
 // hostToolsConfigInput is the script preceded by the values it reads back
 // from its own source, so the entry is never part of a command line.
 func hostToolsConfigInput(entry []byte) string {
-	return hostToolsConfigInputForProviders(entry, map[string]bool{"claude": true, "antigravity": true, "codex": true})
+	return hostToolsConfigInputFull(entry, map[string]bool{"claude": true, "antigravity": true, "codex": true}, nil, false)
+}
+
+func hostToolsConfigInputMode(entry []byte, hostMode bool) string {
+	return hostToolsConfigInputFull(entry, map[string]bool{"claude": true, "antigravity": true, "codex": true}, nil, hostMode)
 }
 
 func hostToolsConfigInputForProviders(entry []byte, providers map[string]bool) string {
-	return hostToolsConfigInputWithClientTokens(entry, providers, nil)
+	return hostToolsConfigInputFull(entry, providers, nil, false)
 }
 
 func hostToolsConfigInputWithClientTokens(entry []byte, providers map[string]bool, clientTokens map[string]string) string {
+	return hostToolsConfigInputFull(entry, providers, clientTokens, false)
+}
+
+func hostToolsConfigInputFull(entry []byte, providers map[string]bool, clientTokens map[string]string, hostMode bool) string {
 	// A JSON string of ASCII is also a Python string literal.
 	literal, _ := json.Marshal(string(entry))
 	relay, _ := json.Marshal(hostToolsRelayScript)
@@ -975,5 +1039,9 @@ func hostToolsConfigInputWithClientTokens(entry []byte, providers map[string]boo
 		rawLiteral, _ := json.Marshal(string(tokensBytes))
 		tokensLiteral = string(rawLiteral)
 	}
-	return "ENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\nPROVIDERS = " + string(providersLiteral) + "\nCLIENT_TOKENS = " + tokensLiteral + "\n" + hostToolsConfigScript
+	mode := "False"
+	if hostMode {
+		mode = "True"
+	}
+	return "ENTRY = " + string(literal) + "\nRELAY = " + string(relay) + "\nPROVIDERS = " + string(providersLiteral) + "\nCLIENT_TOKENS = " + tokensLiteral + "\nHOST_MODE = " + mode + "\n" + hostToolsConfigScript
 }

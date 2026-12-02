@@ -23,7 +23,80 @@ const JOB_NAMES = new Set([
   "本次操作",
 ]);
 
+// The controller sends this placeholder when replaying a sign-in terminal.
+export const signInHistoryHint = "请在 Cage 浏览器的临时登录页完成授权。若页面提供验证码，可返回此终端输入。";
+
+const desktopProgressMessages = [
+  [/^正在下载并安装 (.+)，可在操作详情查看进度…$/, "正在下载并安装 {0}，可在操作详情查看进度…"],
+  [/^正在把 (.+) 更新到官方最新版本，可在操作详情查看进度…$/, "正在把 {0} 更新到官方最新版本，可在操作详情查看进度…"],
+  [/^正在打开 (.+)…$/, "正在打开 {0}…"],
+  [/^正在关闭 (.+)…$/, "正在关闭 {0}…"],
+  [/^正在卸载 (.+)…$/, "正在卸载 {0}…"],
+];
+
+const deviceValueMessages = [
+  ["实际值：", "实际值：{0}"],
+  ["检测到软件渲染：", "检测到软件渲染：{0}"],
+  ["虚拟 GPU 驱动：", "虚拟 GPU 驱动：{0}"],
+];
+
 export const backendMessageKeys = [
+  "账号出口不可用，请检查节点或确认切换出口。",
+  "账号浏览器未能打开，请检查 Chromium 和账号出口。",
+  "账号浏览器未能打开页面，请确认配置已打开。",
+  "请先关闭账号浏览器和 Desktop。",
+  "登录身份与账号浏览器不匹配，请使用对应账号重新授权。",
+  "启动 Linux 基础环境",
+  "准备 Linux 环境",
+  "虚拟机内存分配失败",
+  "请关闭占用内存的应用，或在“计算资源”中调低内存上限后重试。",
+  "Windows 可用物理内存不足 3 GiB",
+  "请关闭占用内存的应用，释放内存后重试。",
+  "该账号命令名已被使用，请选择其他名称",
+  "账号命令名须以字母或数字开头，最多 64 个字符，可含 -、_ 和 .。不能使用纯数字、内部 ID 或保留命令。",
+  ...desktopProgressMessages.map(([, key]) => key),
+  "Claude 账号登录",
+  signInHistoryHint,
+  // Manual update notices returned by the desktop launcher.
+  "Linux 版本使用系统安装包更新。请保存工作、停止环境并退出 Cage，再安装新版 .deb；用户数据会保留。",
+  "轻量客户端使用独立安装包更新。退出客户端后更换程序；连接配置会保留，云端任务继续运行。",
+  // Windows app update stopped by a PowerShell language-mode policy.
+  "系统的 WDAC 或 AppLocker 策略把 Windows PowerShell 限制为受限语言模式（ConstrainedLanguage），无法安装更新，原应用已保留。请联系设备管理员调整策略后重试。",
+  // Isolation report check titles.
+  "环境外出站约束",
+  "终端检测通道",
+  "DNS 与解析约束",
+  "系统时区与语言",
+  "浏览器时区与语言",
+  "共享文件与宿主私有目录",
+  "宿主管理接口",
+  "代理故障关闭",
+  "UDP 出站约束",
+  "IPv6 出站约束",
+  "出口符合已保存规则",
+  "第三方 IP 信誉",
+  "地区语言建议",
+  // Proxy diagnostics summary.
+  "客机公网 UDP、IPv6、ICMP：阻断",
+  "业务 DNS：经选定节点转发",
+  "代理基础设施 DNS：{0}（主机网络，并行查询）",
+  "内置核心运行中；已读回当前节点选择",
+  "中转自动切换：已启用（最终出口保持固定）",
+  "内置核心未就绪；不会直连回退",
+  // Device diagnostics.
+  ...deviceValueMessages.map(([, key]) => key),
+  "浏览器观测",
+  "浏览器 UA 与 Client Hints",
+  "WebGL 渲染正确性",
+  "实际图形后端",
+  "Canvas 渲染与读取",
+  "浏览器音频设备",
+  "客机主机名",
+  "工作账户",
+  "工作主目录",
+  "系统音频设备",
+  "Claude Desktop 应用",
+  "Claude Desktop 内部渲染器",
   // Issue #749: local proxy node validation & migration
   "本机代理端口不能用作节点。请导入原客户端的具体节点，在 SuperCage 中按中转到最终出口的顺序重新配置并应用",
   "原代理链包含本机代理端口。请导入各跳的具体节点后重建代理链",
@@ -45,6 +118,7 @@ export const backendMessageKeys = [
   "节点名称为空或过长",
   "节点名称重复，无法确定代理链引用",
   "节点协议暂不支持",
+  "MASQUE 节点暂不支持：SuperCage 目前不能导入 masque 协议节点，请向服务商获取同一出口的其他协议节点后重新导入",
   "Clash Verge Ninja 专用的 ninja 协议，SuperCage 随附的标准 Mihomo 核心无法解析，请向服务商获取同一出口的标准 Mihomo 节点后重新导入",
   "Clash Neo 专用的 nexo 协议，SuperCage 随附的标准 Mihomo 核心无法解析，请向服务商获取同一出口的标准 Mihomo 节点后重新导入",
   "节点服务器缺失或过长",
@@ -74,6 +148,7 @@ export const backendMessageKeys = [
   "WebSocket 请求头存在大小写不同的冲突写法",
   // Share-link errors
   "分享链接的协议暂不支持；请改用 Clash/Mihomo YAML",
+  "MASQUE 分享链接暂不支持：随附 Mihomo 核心的 masque 节点需要 ECDSA 客户端私钥和服务器公钥，这类链接只提供用户认证和 HTTP/3 传输参数，无法转换。Cage 目前也不能导入 MASQUE 节点，请向服务商获取其他协议的节点",
   "分享链接格式无效，缺少服务器、端口或凭据",
   "分享链接的伪装头类型暂不支持；请改用 Clash/Mihomo YAML",
   "分享链接的传输方式暂不支持；请改用 Clash/Mihomo YAML",
@@ -83,6 +158,7 @@ export const backendMessageKeys = [
   "VLESS 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
   "VMess 分享链接不是 v2rayN 格式；请改用 Clash/Mihomo YAML",
   "VMess 分享链接的安全层暂不支持；请改用 Clash/Mihomo YAML",
+  "Shadowrocket 分享链接含有暂不支持的参数；请改用 Clash/Mihomo YAML",
   "Shadowsocks 分享链接的 obfs 模式无效",
   "Shadowsocks 分享链接的插件暂不支持；请改用 Clash/Mihomo YAML",
   "Hysteria2 分享链接的混淆方式暂不支持",
@@ -126,6 +202,25 @@ export const backendMessageKeys = [
   "代理端口应为 1024–65535",
   "订阅来源不存在",
   "该来源包含当前代理链中的节点，请先选择并应用其他来源的节点",
+  "该来源正用于当前代理链或自动切换中转组，请先选择并应用其他路由",
+  "代理链配置无效，请重新配置代理",
+  "最终出口必须为单个固定节点，不能使用自动切换组",
+  "自动切换中转策略无效，请选择故障转移或最低延迟",
+  "自动切换中转组需要指定来源或自选节点列表",
+  "多跳代理链不能重复使用同一个中转来源",
+  "自动切换中转组引用的来源已被移除，请重新选择；原配置已保留",
+  "多跳代理链的中转节点池存在重叠，请调整各跳范围",
+  "自动切换中转组最多包含 {0} 个候选节点；请改用自选节点缩小范围",
+  "自动切换中转组至少需要 2 个可用中转节点",
+  "自动切换中转组没有可用的中转节点，请重新选择；原配置已保留",
+  "自动切换中转组包含无效节点",
+  "自动切换中转组不能包含重复节点",
+  "自动切换中转组中的节点已被移除，请重新选择；原配置已保留",
+  "自动切换中转组不能包含最终出口或其他固定跳节点",
+  "订阅更新移除了当前自动切换中转组中的全部可用节点；原配置已保留，请先调整代理链再更新",
+  "订阅更新后当前自动切换中转组无可用节点；原配置已保留，请先调整代理链再更新",
+  "已更新订阅，并从中转组自动移除 {0} 个已下线候选节点",
+  "node_ids 与 hops 只能填写一个",
   "订阅节点会在更新订阅时被覆盖，请在服务商处修改；只能编辑本地导入的节点",
   "服务器地址无效，请填写 IP 地址或域名",
   "节点端口应为 1–65535",
@@ -169,6 +264,7 @@ export const backendMessageKeys = [
   "私有格式配置",
   "本机配置",
   "配置文件使用 age 加密，SuperCage 不会解密私有配置，无法直接导入。请从原客户端或服务商导出明文 Clash/Mihomo YAML 后通过“添加来源”导入，或手动添加节点",
+  "FlClash for oixCloud 的配置以私有加密格式保存，SuperCage 不会解密，无法直接导入。请从服务商用户中心或客户端的导出入口取得兼容的 Clash/Mihomo 订阅或 YAML 后通过“添加来源”导入，或手动添加节点",
   "SakuraCat 的配置使用私有格式保存，SuperCage 不会读取或解密，也不能把它的本机代理端口当作节点。请通过 SakuraCat 支持的导出入口或服务商用户中心取得个人 Clash/Mihomo 订阅、YAML 或节点分享链接，再通过“添加来源”导入",
   "无法读取当前用户的配置目录，请重新检测或手动导入文件",
   "无法读取这份配置，请检查文件权限或改为手动导入",
@@ -236,11 +332,16 @@ export const backendMessageKeys = [
   "本次操作",
   "{0}失败：{1}。{2}",
   "{0}失败：{1}。",
+  "请检查宿主机到镜像站的网络连接，或稍后继续安装。",
+  "请检查宿主机到镜像站的网络连接，或稍后继续安装；已下载的部分会保留，继续安装时从断点续传。",
+  "启动前的代理出口检查未通过",
+  "代理出口预检未通过，首跳状态未确定，请检查宿主机经物理网卡到首跳节点端口的连接",
   "未能取得可识别的错误原因",
   "等待响应超时",
   "无法解析服务器域名",
   "服务器证书验证未通过",
   "服务器没有返回有效的加密连接响应",
+  "服务器在加密连接上返回了明文 HTTP 响应，协议或端口可能不匹配",
   "系统拒绝访问所需文件或目录",
   "所需文件或程序不存在",
   "磁盘剩余空间不足",
@@ -300,7 +401,24 @@ export function localizeBackendMessage(message, localize = translate) {
   const direct = localize(trimmed);
   if (direct !== trimmed) return direct;
 
+  for (const [pattern, key] of desktopProgressMessages) {
+    const match = trimmed.match(pattern);
+    if (match) return translateTemplate(localize, key, match[1]) ?? trimmed;
+  }
+  for (const [prefix, key] of deviceValueMessages) {
+    if (trimmed.startsWith(prefix)) return translateTemplate(localize, key, trimmed.slice(prefix.length)) ?? trimmed;
+  }
+
   let m;
+  // A failure that carries a code is translated as a whole under that code;
+  // the code stays visible, as it names the failure in any language.
+  if ((m = trimmed.match(/（代码 ([a-z0-9]+(?:[.-][a-z0-9]+)*)）$/))) {
+    const coded = translateTemplate(localize, m[1]);
+    if (coded) return `${coded} (${m[1]})`;
+  }
+  if ((m = trimmed.match(/^代理基础设施 DNS：(.*)（主机网络，并行查询）$/))) {
+    return translateTemplate(localize, "代理基础设施 DNS：{0}（主机网络，并行查询）", m[1].replaceAll("、", ", ")) ?? trimmed;
+  }
   if ((m = trimmed.match(/^节点 ("(?:[^"\\]|\\.)*") 需要迁移：([\s\S]+)$/))) {
     return translateTemplate(localize, "节点 {0} 需要迁移：{1}", unquoteGo(m[1]), localizeBackendMessage(m[2], localize)) ?? trimmed;
   }
@@ -336,6 +454,12 @@ export function localizeBackendMessage(message, localize = translate) {
   }
   if ((m = trimmed.match(/^一次最多测速 (\d+) 个节点$/))) {
     return translateTemplate(localize, "一次最多测速 {0} 个节点", m[1]) ?? trimmed;
+  }
+  if ((m = trimmed.match(/^自动切换中转组最多包含 (\d+) 个候选节点；请改用自选节点缩小范围$/))) {
+    return translateTemplate(localize, "自动切换中转组最多包含 {0} 个候选节点；请改用自选节点缩小范围", m[1]) ?? trimmed;
+  }
+  if ((m = trimmed.match(/^已更新订阅，并从中转组自动移除 (\d+) 个已下线候选节点$/))) {
+    return translateTemplate(localize, "已更新订阅，并从中转组自动移除 {0} 个已下线候选节点", m[1]) ?? trimmed;
   }
   if ((m = trimmed.match(/^Cage 代理核心操作失败（([^）]+)）$/))) {
     return translateTemplate(localize, "SuperCage 代理核心操作失败（{0}）", m[1]) ?? trimmed;

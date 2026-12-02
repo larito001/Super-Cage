@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/remotehost"
+	"github.com/Lee-xeo/Claude-Cage/internal/remotehost"
 )
 
 type gatewayLocalFixture struct {
@@ -46,6 +46,13 @@ func gatewayFixture(t *testing.T) (*Server, *gatewayLocalFixture) {
 	s.remote = newDesktopGateway(s.profile, f)
 	t.Cleanup(s.remote.close)
 	return s, f
+}
+
+func (f *gatewayLocalFixture) Attach(ctx context.Context, controllerID string) (*remotehost.Session, error) {
+	if controllerID != f.status.ControllerID {
+		return nil, errViewChanged
+	}
+	return f.Connect(ctx)
 }
 
 func (f *gatewayLocalFixture) Connect(ctx context.Context) (*remotehost.Session, error) {

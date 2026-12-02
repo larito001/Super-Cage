@@ -13,8 +13,8 @@ import (
 
 	"al.essio.dev/pkg/shellescape"
 	"github.com/klauspost/compress/gzip"
-	"github.com/sylvinus/agent-vm/internal/cage"
-	"github.com/sylvinus/agent-vm/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
 )
 
 //go:embed provider_usage.py

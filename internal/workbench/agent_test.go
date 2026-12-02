@@ -11,12 +11,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/sylvinus/agent-vm/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/cage"
+	"github.com/Lee-xeo/Claude-Cage/internal/diagnostics"
+	"github.com/Lee-xeo/Claude-Cage/internal/guestprofile"
 )
 
 func agentTestController(t *testing.T) *Server {
@@ -80,6 +83,88 @@ func TestAgentMissingAccountAsksForCreate(t *testing.T) {
 	if w := request(s, "GET", "/api/settings", "", "", true); w.Code != 423 || w.Header().Get("X-Cage-Recovery") != accountMissingRecovery {
 		t.Fatalf("missing account response: %d %q", w.Code, w.Header().Get("X-Cage-Recovery"))
 	}
+	if _, err := AgentCall(context.Background(), s.configPath, "status", nil); !errors.As(err, &ae) || ae.Code != "account_missing" {
+		t.Fatalf("missing account status: %#v", err)
+	}
+}
+
+// Quitting the desktop window locks the shared account while an agent job can
+// still be running. The agent keeps a reduced view of its job and readiness.
+func TestAgentLockedAccountKeepsJobAndStatusReadable(t *testing.T) {
+	s := agentTestController(t)
+	const secret = "secret-node.example"
+	started, release := make(chan struct{}), make(chan struct{})
+	job, err := s.submitJobWithInitiator(jobInitiatorAgent, "start", func() error {
+		s.setMessage("正在安装 " + secret)
+		s.jobs.execution().setSetupProgress(&SetupProgress{Phase: "tools", Label: secret, Total: 2048})
+		close(started)
+		select {
+		case <-release:
+		case <-t.Context().Done():
+		}
+		return errors.New("代理节点 " + secret + " 拒绝连接")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitJobSignal(t, started)
+	s.account.lock()
+
+	data, err := AgentJob(context.Background(), s.configPath, job.ID)
+	var running lockedAgentJob
+	if err != nil || json.Unmarshal(data, &running) != nil || running.ID != job.ID || !running.Running || !running.AccountLocked || running.Initiator != jobInitiatorAgent || strings.Contains(string(data), secret) || running.Message != "进行中" || running.SetupProgress == nil || running.SetupProgress.Total != 2048 {
+		t.Fatalf("locked job poll: %s %v", data, err)
+	}
+	data, err = AgentCall(context.Background(), s.configPath, "status", nil)
+	var status lockedAgentStatus
+	if err != nil || json.Unmarshal(data, &status) != nil || !status.AccountLocked || status.Job.ID != job.ID || !status.Job.Running || strings.Contains(string(data), secret) || status.Job.SetupProgress == nil || status.Job.SetupProgress.Phase != "tools" {
+		t.Fatalf("locked status: %s %v", data, err)
+	}
+	if strings.Contains(string(data), "projects") || strings.Contains(string(data), "location") || strings.Contains(string(data), "safety") {
+		t.Fatalf("locked status exposed workbench details: %s", data)
+	}
+
+	close(release)
+	deadline := time.Now().Add(3 * time.Second)
+	for current, _ := s.jobs.find(job.ID); current.Running; current, _ = s.jobs.find(job.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("job did not finish")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	data, err = AgentJob(context.Background(), s.configPath, job.ID)
+	var failed lockedAgentJob
+	if err != nil || json.Unmarshal(data, &failed) != nil || failed.Running || failed.Error == "" || !failed.AccountLocked || strings.Contains(string(data), secret) {
+		t.Fatalf("locked failed job: %s %v", data, err)
+	}
+
+	var ae *AgentError
+	for _, operation := range []string{"settings.get", "proxy.status", "terminals.get"} {
+		if _, err := AgentCall(context.Background(), s.configPath, operation, nil); !errors.As(err, &ae) || ae.Code != "account_locked" {
+			t.Fatalf("%s while locked: %v", operation, err)
+		}
+	}
+	if _, err := AgentCall(context.Background(), s.configPath, "diagnostics.status", nil); err != nil {
+		t.Fatalf("diagnostics.status while locked: %v", err)
+	}
+	if _, err := AgentJob(context.Background(), s.configPath, "0123456789ab"); !errors.As(err, &ae) || ae.Code != "job_not_found" {
+		t.Fatalf("unknown job while locked: %v", err)
+	}
+	// The workbench's own polling keeps its lock screen.
+	for _, path := range []string{"/api/status", "/api/agent/jobs/" + job.ID} {
+		if w := requestWithHeader(s, "GET", path, "", jobInitiatorHeader, jobInitiatorDesktop); w.Code != http.StatusLocked {
+			t.Fatalf("desktop %s while locked: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	if w := requestWithHeader(s, "POST", "/api/stop", "{}", jobInitiatorHeader, jobInitiatorAgent); w.Code != http.StatusLocked {
+		t.Fatalf("agent stop while locked: %d", w.Code)
+	}
+
+	s.account.setKey(make([]byte, 32))
+	data, err = AgentJob(context.Background(), s.configPath, job.ID)
+	if err != nil || !strings.Contains(string(data), secret) || strings.Contains(string(data), "account_locked") {
+		t.Fatalf("unlocked job: %s %v", data, err)
+	}
 }
 
 func TestAgentSettingsPatchPreservesOmittedFields(t *testing.T) {
@@ -110,10 +195,41 @@ func TestAgentSettingsPatchPreservesOmittedFields(t *testing.T) {
 	if before != after {
 		t.Fatal("unrelated network config changed")
 	}
+	_, err = AgentCall(t.Context(), s.configPath, "settings.patch", json.RawMessage(`{"patch":{"browser_home_url":"https://example.org/","keyboard":"native"}}`))
+	var recovery *AgentError
+	if !errors.As(err, &recovery) || recovery.NextAction != "browser.preferences.set" || !strings.Contains(recovery.Message, recovery.NextAction) {
+		t.Fatalf("missing browser preferences recovery operation: %v", err)
+	}
 	for _, input := range []string{`{"patch":{"proxy_url":"socks5://127.0.0.1:1"}}`, `{"patch":{"keyboard":null}}`, `{"patch":{"keyboard":"invalid"}}`, `{"patch":{}}`} {
 		if _, err := AgentCall(context.Background(), s.configPath, "settings.patch", json.RawMessage(input)); err == nil {
 			t.Fatal("accepted invalid patch", input)
 		}
+	}
+}
+
+func TestInstallPreferenceWithProvisionedGuestDoesNotRevalidateEgress(t *testing.T) {
+	s := agentTestController(t)
+	if _, err := guestprofile.Create(s.profile, guestprofile.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	setupUnreachableManagedProxy(t, s)
+	patch := func(input string) Job {
+		t.Helper()
+		if _, err := AgentCall(t.Context(), s.configPath, "settings.patch", json.RawMessage(input)); err != nil {
+			t.Fatal(err)
+		}
+		return awaitJobIdle(t, &s.jobs)
+	}
+	result := patch(`{"patch":{"install_tls12_compat":true}}`)
+	if result.Error != "" || !s.preferences.InstallTLS12Compat {
+		t.Fatalf("install preference was not saved with the egress offline: %s", result.Error)
+	}
+	if _, err := os.Stat(filepath.Join(s.profile, "previous-profile.json")); !os.IsNotExist(err) {
+		t.Fatalf("preference-only change entered the environment replacement path: %v", err)
+	}
+	result = patch(`{"patch":{"exit_policy":{"mode":"static","scope":"country","ip":"8.8.8.8"}}}`)
+	if result.Error == "" || result.SettingsSaved {
+		t.Fatal("a real egress policy change was saved without validating the offline route")
 	}
 }
 
@@ -173,6 +289,87 @@ func TestAgentRedactionPreservesOperationalValues(t *testing.T) {
 		if !strings.Contains(output, value) {
 			t.Fatal("operational field redacted", output)
 		}
+	}
+}
+
+func TestAgentProxyRecoveryNames(t *testing.T) {
+	s := agentTestController(t)
+	for _, tc := range []struct {
+		path, input string
+		names       []string
+	}{
+		{"select", `{"node_ids":["relay","exit"]}`, []string{"proxy.select", "proxy.route"}},
+		{"edit-node", `{"node_id":"exit"}`, []string{"proxy.status"}},
+	} {
+		_, err := agentRequest(t.Context(), s.configPath, "POST", "/api/proxy/"+tc.path, json.RawMessage(tc.input))
+		var ae *AgentError
+		if !errors.As(err, &ae) || ae.HTTPStatus != http.StatusBadRequest || ae.NextAction != "capabilities" {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		for _, name := range tc.names {
+			if !strings.Contains(ae.Message, name) {
+				t.Errorf("%s: agent cannot see %s in %q", tc.path, name, ae.Message)
+			}
+		}
+	}
+	const mixed = "请调用 proxy.edit-node 或 account.status. dial proxy.status.example:443 proxy.route:80 token=private"
+	if got := diagnostics.RedactWithPublicNames(mixed, agentOperationNames()); got != "请调用 proxy.edit-node 或 account.status. dial [host] [host] token=[redacted]" {
+		t.Errorf("operation names and private endpoints: %s", got)
+	}
+	previous := proxyCorePath
+	t.Cleanup(func() { proxyCorePath = previous })
+	proxyCorePath = func() (string, error) {
+		return "", errors.New("dial tcp: lookup proxy.status on 192.0.2.53:53: no such host")
+	}
+	_, err := AgentCall(t.Context(), s.configPath, "proxy.select", json.RawMessage(`{"node_id":"exit"}`))
+	var ae *AgentError
+	if !errors.As(err, &ae) || !strings.Contains(ae.Message, "lookup [host] on [ip]") {
+		t.Errorf("a DNS name that matches an operation must stay private: %v", err)
+	}
+}
+
+func TestAgentProxyCapabilitiesMatchRequests(t *testing.T) {
+	ops := map[string]AgentOperation{}
+	for _, op := range AgentOperations() {
+		ops[op.Name] = op
+	}
+	for _, tc := range []struct {
+		op, fields, required string
+	}{
+		{"import", "content host_download interval_hours name url", "name"},
+		{"refresh", "confirm_refresh content host_download id", "id"},
+		{"edit", "id interval_hours name url", "id name"},
+		{"edit-node", "id node_id server server_port", "id node_id server server_port"},
+		{"delete", "id", "id"},
+		{"select", "node_id port", "node_id"},
+		{"route", "hops node_ids port", ""},
+		{"restart", "port", ""},
+		{"stop", "", ""},
+	} {
+		schema := ops["proxy."+tc.op].InputSchema
+		properties := schema["properties"].(map[string]any)
+		var names []string
+		for name := range properties {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		required, _ := schema["required"].([]string)
+		required = slices.Clone(required)
+		slices.Sort(required)
+		if strings.Join(names, " ") != tc.fields || !slices.Equal(required, strings.Fields(tc.required)) {
+			t.Errorf("proxy.%s: fields %v, required %v", tc.op, names, required)
+		}
+	}
+	raw, err := json.Marshal(ops["proxy.route"].InputSchema["examples"])
+	var examples []proxyInput
+	if err != nil || json.Unmarshal(raw, &examples) != nil || len(examples) == 0 ||
+		len(examples[0].NodeIDs) != 2 || checkProxyInput("route", examples[0]) != nil {
+		t.Errorf("no usable two-hop example in capabilities: %s", raw)
+	}
+	_, err = AgentCall(t.Context(), filepath.Join(t.TempDir(), "config.json"), "proxy.select", json.RawMessage(`{"node_ids":["relay","exit"]}`))
+	var ae *AgentError
+	if !errors.As(err, &ae) || ae.Code != "invalid_input" || !strings.Contains(ae.Message, "proxy.route") {
+		t.Errorf("invalid single-node request should direct the caller to proxy.route: %v", err)
 	}
 }
 
@@ -308,7 +505,8 @@ func TestAgentStartRejectedDuringDesktopOnboardingAndAllowedHeadless(t *testing.
 	// Agent environment.start must be rejected with state_conflict without starting a job.
 	_, err = AgentCall(context.Background(), s.configPath, "environment.start", json.RawMessage(`{}`))
 	var ae *AgentError
-	if !errors.As(err, &ae) || ae.Code != "state_conflict" || ae.HTTPStatus != 409 || !strings.Contains(ae.Message, "首次引导") {
+	if !errors.As(err, &ae) || ae.Code != "state_conflict" || ae.HTTPStatus != 409 ||
+		ae.NextAction != "initialization.set" || !strings.Contains(ae.Message, "initialization.set") {
 		t.Fatalf("expected state_conflict during desktop onboarding, got: %v", err)
 	}
 	if s.jobs.snapshot().ID != "" {
@@ -422,5 +620,11 @@ func TestAgentReleasesDesktopOnboardingWithoutQuittingWindow(t *testing.T) {
 	}
 	if _, err := AgentCall(context.Background(), s.configPath, "environment.start", json.RawMessage(`{}`)); !errors.As(err, &ae) || ae.Code != "state_conflict" {
 		t.Fatalf("agent start during reclaimed onboarding: %v", err)
+	}
+}
+
+func TestAgentAuthenticationFailureOpensDesktop(t *testing.T) {
+	if e := agentHTTPError(401); e.Code != "authentication_failed" || e.NextAction != "open_desktop" {
+		t.Fatalf("rejected session points at a controller restart: %+v", e)
 	}
 }

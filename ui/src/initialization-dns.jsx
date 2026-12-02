@@ -1,3 +1,4 @@
+import { DNSPreset, DNSCheckResult } from "./dns-preset";
 import React, { useEffect, useRef, useState } from "react";
 import { ChevronDown, LoaderCircle, ShieldCheck } from "lucide-react";
 import { api } from "./api";
@@ -6,7 +7,6 @@ import { useTranslation } from "./interface-language.mjs";
 import {
   buildSettingsPayload,
   dnsDraftEqual,
-  dnsEndpointStatusText,
   dnsHostSummary,
 } from "./initialization-dns-state.mjs";
 
@@ -171,6 +171,7 @@ export function InitializationDNS({
                 placeholder="https://1.1.1.1/dns-query"
               />
             </label>
+            <DNSPreset draft={draft} update={updateField} disabled={disabled} />
             <label>
               {tr("备用加密 DNS（每行一个，最多 4 个）")}
               <textarea
@@ -182,7 +183,9 @@ export function InitializationDNS({
                 placeholder="https://…/dns-query"
               />
             </label>
+            <DNSPreset fallback draft={draft} update={updateField} disabled={disabled} />
             <label className="initialization-dns-switch">
+              <span>{tr("以上端点都不可用时改用 Google 公共 DNS（8.8.8.8）")}</span>
               <input
                 role="switch"
                 type="checkbox"
@@ -190,7 +193,6 @@ export function InitializationDNS({
                 onChange={(e) => updateField("dns_public_fallback", e.target.checked)}
                 disabled={disabled}
               />
-              <span>{tr("以上端点都不可用时改用 Google 公共 DNS（8.8.8.8）")}</span>
             </label>
           </div>
         )}
@@ -199,41 +201,33 @@ export function InitializationDNS({
           <p className="field-help">{tr("请先选择并应用代理节点，再测试加密 DNS。")}</p>
         )}
 
-        <div className="initialization-dns-actions">
-          <button
-            type="button"
-            disabled={disabled || !proxyApplied || !draft}
-            onClick={runCheck}
-          >
-            {testing && <LoaderCircle size={14} className="spin" />}
-            {testing ? tr("正在测试加密 DNS…") : tr("测试加密 DNS")}
-          </button>
-          <button
-            type="button"
-            className="primary"
-            disabled={disabled || !dirty}
-            onClick={saveDNS}
-          >
-            {saving && <LoaderCircle size={14} className="spin" />}
-            {saving ? tr("正在保存加密 DNS…") : tr("保存设置")}
-          </button>
-        </div>
-
-        {result && (
-          <div className="initialization-dns-results" role="status">
-            <p className="field-help">{tr("经所选节点解析 {0}", result.target)}</p>
-            <ul>
-              {(result.endpoints || []).map((endpoint, idx) => (
-                <li key={`${endpoint.host}-${endpoint.role}-${idx}`} data-status={endpoint.status}>
-                  <code>{endpoint.host}</code>
-                  <span className={`initialization-dns-status initialization-dns-status--${endpoint.status}`}>
-                    {dnsEndpointStatusText(endpoint, tr)}
-                  </span>
-                </li>
-              ))}
-            </ul>
+        {(proxyApplied || dirty || saving) && (
+          <div className="initialization-dns-actions">
+            {proxyApplied && (
+              <button
+                type="button"
+                disabled={disabled || !draft}
+                onClick={runCheck}
+              >
+                {testing && <LoaderCircle size={14} className="spin" />}
+                {testing ? tr("正在测试加密 DNS…") : tr("测试加密 DNS")}
+              </button>
+            )}
+            {(dirty || saving) && (
+              <button
+                type="button"
+                className="primary"
+                disabled={disabled || !dirty}
+                onClick={saveDNS}
+              >
+                {saving && <LoaderCircle size={14} className="spin" />}
+                {saving ? tr("正在保存加密 DNS…") : tr("保存设置")}
+              </button>
+            )}
           </div>
         )}
+
+        <DNSCheckResult result={result} />
 
         {notice && <p className="initialization-dns-notice" role="status">{notice}</p>}
         {error && <p className="initialization-notice" role="alert"><SafetyMessage message={error} /></p>}
