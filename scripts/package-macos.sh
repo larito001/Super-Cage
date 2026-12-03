@@ -13,7 +13,7 @@ case "${1:-}" in ''|--from-notarized-app) ;; *) echo 'Usage: scripts/package-mac
 # A notarized App may have been built on another Mac and signed here by
 # scripts/resign-macos-app.sh; the package is named after the App itself.
 if [[ "${1:-}" == --from-notarized-app ]]; then
-  case "$(lipo -archs _output/SuperCage.app/Contents/MacOS/SuperCage)" in
+  case "$(lipo -archs build/SuperCage.app/Contents/MacOS/SuperCage)" in
     arm64) arch=arm64; chip='Apple Silicon' ;;
     x86_64) arch=amd64; chip='an Intel Mac with VT-x' ;;
     *) echo 'The notarized App must be built for one supported architecture.' >&2; exit 1 ;;
@@ -27,8 +27,8 @@ if [[ -n "${CAGE_NOTARY_KEYCHAIN:-}" ]]; then
 fi
 if [[ "$CAGE_SIGNING_IDENTITY" == - ]]; then echo 'Release packages require a Developer ID identity.' >&2; exit 1; fi
 version="$(tr -d '\n\r' < VERSION)"
-release="$PWD/_output/releases/$version"
-bundle="$PWD/_output/SuperCage.app"
+release="$PWD/build/releases/$version"
+bundle="$PWD/build/SuperCage.app"
 mkdir -p "$release"
 if [[ "${1:-}" != --from-notarized-app ]]; then
   bash scripts/build-app.sh
@@ -45,7 +45,7 @@ codesign --verify --deep --strict --verbose=2 "$bundle"
 xcrun stapler validate "$bundle"
 spctl --assess --type execute --verbose=2 "$bundle"
 
-stage="$(mktemp -d "$PWD/_output/dmg-stage.XXXXXX")"
+stage="$(mktemp -d "$PWD/build/dmg-stage.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 ditto "$bundle" "$stage/SuperCage.app"
 ln -s /Applications "$stage/Applications"
@@ -94,5 +94,5 @@ curl --fail --location --retry 2 --connect-timeout 15 --max-time 180 \
 mv "$release/$core_source.part" "$release/$core_source"
 tar -tzf "$release/$core_source" > /dev/null
 (cd "$release" && shasum -a 256 "$artifact" "$core_source" > SHA256SUMS)
-node scripts/cleanup-apps.mjs --keep "$bundle" --root "$PWD/_output"
+node scripts/cleanup-apps.mjs --keep "$bundle" --root "$PWD/build"
 printf 'Verified release artifacts:\n%s/%s\n%s/%s\n%s/SHA256SUMS\n' "$release" "$artifact" "$release" "$core_source" "$release"

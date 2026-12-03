@@ -81,13 +81,13 @@ jobs:
       - name: Go tests and vet
         run: |
           make test-go
-          node scripts/test-proxy-core.mjs _output/proxy-core/mihomo
+          node scripts/test-proxy-core.mjs build/proxy-core/mihomo
           go test -race ./internal/cage ./internal/managedproxy ./internal/workbench
           go vet ./cmd/cage ./internal/cage ./internal/managedproxy ./internal/workbench
       - name: Native application updater
         run: bash scripts/test-app-updates.sh
       - name: External Agent CLI with an isolated profile
-        run: node scripts/agent-cli-smoke.mjs "$PWD/_output/SuperCage.app/Contents/Resources/cage"
+        run: node scripts/agent-cli-smoke.mjs "$PWD/build/SuperCage.app/Contents/Resources/cage"
       - name: Native account credential status
         run: bash scripts/test-account-device.sh
       - name: Patched networking and shared files
@@ -95,20 +95,20 @@ jobs:
       - name: Dependency licenses
         run: bash scripts/licenses --check
       - name: Report what the application is made of
-        run: node scripts/package-size-report.mjs _output/SuperCage.app --title "macOS arm64 application"
+        run: node scripts/package-size-report.mjs build/SuperCage.app --title "macOS arm64 application"
       - name: Verify the application bundle
         run: |
-          codesign --verify --deep --strict _output/SuperCage.app
-          _output/SuperCage.app/Contents/Resources/cage --help
-          _output/SuperCage.app/Contents/Resources/mihomo -v
-          [[ "$(lipo -archs _output/SuperCage.app/Contents/MacOS/SuperCage)" == arm64 ]]
+          codesign --verify --deep --strict build/SuperCage.app
+          build/SuperCage.app/Contents/Resources/cage --help
+          build/SuperCage.app/Contents/Resources/mihomo -v
+          [[ "$(lipo -archs build/SuperCage.app/Contents/MacOS/SuperCage)" == arm64 ]]
       - name: Archive a complete development App with executable permissions
         if: ${{ !inputs.release }}
         run: |
           version=$(tr -d '\r\n' < VERSION)
-          mkdir -p _output/ci-macos-test
-          archive="$PWD/_output/ci-macos-test/SuperCage-$version-macos-arm64-test.tar.gz"
-          tar -czf "$archive" -C _output SuperCage.app
+          mkdir -p build/ci-macos-test
+          archive="$PWD/build/ci-macos-test/SuperCage-$version-macos-arm64-test.tar.gz"
+          tar -czf "$archive" -C build SuperCage.app
           check=$(mktemp -d "$RUNNER_TEMP/cage-app-archive.XXXXXX")
           trap 'rm -rf "$check"' EXIT
           tar -xzf "$archive" -C "$check"
@@ -116,12 +116,12 @@ jobs:
           for executable in Contents/MacOS/SuperCage Contents/Resources/cage Contents/Resources/mihomo Contents/Resources/CageUpdateInstaller; do
             test -x "$check/SuperCage.app/$executable"
           done
-          (cd _output/ci-macos-test && shasum -a 256 "${archive##*/}" > SHA256SUMS)
+          (cd build/ci-macos-test && shasum -a 256 "${archive##*/}" > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.release }}
         with:
           name: ${{ inputs.artifact_name }}
-          path: _output/ci-macos-test/
+          path: build/ci-macos-test/
           if-no-files-found: error
           overwrite: true
           compression-level: 0
@@ -174,15 +174,15 @@ jobs:
         run: |
           version=$(tr -d '\r\n' < VERSION)
           source_version=$(node scripts/proxy-core.mjs get version)
-          release="$PWD/_output/releases/$version"
+          release="$PWD/build/releases/$version"
           node scripts/release-version.mjs metadata macos "$release/build-metadata.json"
-          mkdir -p _output/ci-macos-release
-          cp "$release/SuperCage-$version-macos-arm64.dmg" "$release/mihomo-$source_version-source.tar.gz" "$release/SHA256SUMS" "$release/build-metadata.json" _output/ci-macos-release/
-          (cd _output/ci-macos-release && shasum -a 256 --check SHA256SUMS)
+          mkdir -p build/ci-macos-release
+          cp "$release/SuperCage-$version-macos-arm64.dmg" "$release/mihomo-$source_version-source.tar.gz" "$release/SHA256SUMS" "$release/build-metadata.json" build/ci-macos-release/
+          (cd build/ci-macos-release && shasum -a 256 --check SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_name }}
-          path: _output/ci-macos-release/
+          path: build/ci-macos-release/
           if-no-files-found: error
           overwrite: true
           compression-level: 0

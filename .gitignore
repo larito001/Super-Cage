@@ -3,6 +3,7 @@
 node_modules
 dist
 /_output
+/build/
 # Local scratch checkouts. third_party/ holds compiled dependency source.
 /lima/
 /lima-pr/

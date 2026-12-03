@@ -7,14 +7,14 @@ cd "$(dirname "$0")/.."
 case "${1:-}" in '') bash scripts/build-linux.sh ;; --skip-build) ;; *) echo 'Usage: scripts/package-linux.sh [--skip-build]' >&2; exit 2 ;; esac
 version=$(tr -d '\r\n' < VERSION)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo 'Invalid VERSION.' >&2; exit 1; }
-[[ "$(cat _output/linux-amd64/app/VERSION)" == "$version" ]] || { echo 'Build version does not match VERSION.' >&2; exit 1; }
+[[ "$(cat build/linux-amd64/app/VERSION)" == "$version" ]] || { echo 'Build version does not match VERSION.' >&2; exit 1; }
 deb_version="${version/-/\~}"
-output="$PWD/_output/releases/$version/linux"
+output="$PWD/build/releases/$version/linux"
 mkdir -p "$output"
-stage=$(mktemp -d "$PWD/_output/linux-amd64/package.XXXXXX")
+stage=$(mktemp -d "$PWD/build/linux-amd64/package.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage"/{DEBIAN,usr/bin,usr/lib/super-cage,usr/share/applications,usr/share/icons/hicolor/512x512/apps,usr/share/doc/super-cage}
-cp -a _output/linux-amd64/app/. "$stage/usr/lib/super-cage/"
+cp -a build/linux-amd64/app/. "$stage/usr/lib/super-cage/"
 # The distro already owns /usr/bin/cage (a Wayland compositor).
 # Keep the backend adjacent to Mihomo, with a distinct public command.
 ln -s ../lib/super-cage/cage "$stage/usr/bin/super-cage"
@@ -52,6 +52,6 @@ chmod -R u+rwX,go+rX,go-w "$stage"
 deb="$output/SuperCage-$version-linux-amd64.deb"
 dpkg-deb --root-owner-group --build "$stage" "$deb"
 core_source="mihomo-$(node scripts/proxy-core.mjs get version)-source.tar.gz"
-cp "_output/linux-deps/$core_source" "$output/"
+cp "build/linux-deps/$core_source" "$output/"
 (cd "$output" && sha256sum "$(basename "$deb")" "$core_source" > SHA256SUMS)
 printf 'Packaged: %s\n' "$deb"

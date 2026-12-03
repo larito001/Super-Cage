@@ -32,7 +32,7 @@ async function stop() {
 }
 async function start() {
   await fs.rm(path.join(profile, "control.json"), { force: true });
-  service = spawn(path.join(root, "_output/bin/cage"), ["serve"], {
+  service = spawn(path.join(root, "build/bin/cage"), ["serve"], {
     env: {
       ...process.env,
       SUPER_CAGE_CONFIG: path.join(profile, "config.json"),

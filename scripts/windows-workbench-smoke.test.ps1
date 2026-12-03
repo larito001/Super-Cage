@@ -29,12 +29,12 @@ try {
     $checkout = Split-Path $PSScriptRoot -Parent
     Push-Location $directory
     try {
-        Assert-SmokeContract ((Get-WindowsWorkbenchTestBase -WorkbenchProfile) -eq (Join-Path $checkout '_output/workbench-smoke')) 'Local workbench profile must stay in the checkout output directory.'
+        Assert-SmokeContract ((Get-WindowsWorkbenchTestBase -WorkbenchProfile) -eq (Join-Path $checkout 'build/workbench-smoke')) 'Local workbench profile must stay in the checkout output directory.'
     } finally { Pop-Location }
     if ($IsWindows -and $env:LOCALAPPDATA) {
         # An AppData checkout recreates the old timeout even with the new
         # checkout-relative default. No files need to be written there.
-        $privateStage = Join-Path $env:LOCALAPPDATA 'Cage-test-checkout/_output/workbench-smoke'
+        $privateStage = Join-Path $env:LOCALAPPDATA 'Cage-test-checkout/build/workbench-smoke'
         $rejected = $false
         try { Assert-WindowsWorkbenchTestBase $privateStage }
         catch { $rejected = $_.Exception.Message -match 'Set RUNNER_TEMP' }

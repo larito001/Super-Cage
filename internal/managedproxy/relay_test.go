@@ -312,8 +312,8 @@ func findTestMihomo(t *testing.T) string {
 		name += ".exe"
 	}
 	candidates := []string{
-		filepath.Join("..", "..", "_output", "proxy-core", name),
-		filepath.Join("..", "..", "_output", "bin", name),
+		filepath.Join("..", "..", "build", "proxy-core", name),
+		filepath.Join("..", "..", "build", "bin", name),
 	}
 	for _, p := range candidates {
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {

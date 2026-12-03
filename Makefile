@@ -3,7 +3,7 @@
 # build-windows.ps1), which call into these targets.
 #
 #   make              the same as make cage
-#   make cage         _output/bin/cage, the SuperCage backend
+#   make cage         build/bin/cage, the SuperCage backend
 #   make cage-core    the bundled proxy core that 'make cage' leaves out
 #   make limactl      Lima's own limactl from third_party/, for debugging
 #   make test         the Go tests
@@ -52,23 +52,23 @@ all: cage
 
 # SuperCage ships a separate entry point with a mandatory proxy profile.
 cage: cage-ui assets tailnet-assets
-	$(GO_BUILD) -o _output/bin/cage$(EXE) ./cmd/cage
+	$(GO_BUILD) -o build/bin/cage$(EXE) ./cmd/cage
 ifeq ($(GOOS),darwin)
-	codesign -f --entitlements third_party/lima/vz.entitlements -s - _output/bin/cage
+	codesign -f --entitlements third_party/lima/vz.entitlements -s - build/bin/cage
 endif
-	@test -f _output/bin/mihomo$(EXE) || test -f _output/proxy-core/mihomo$(EXE) || \
-	  echo "note: no bundled proxy core (mihomo) for _output/bin/cage; run 'make cage-core' before importing proxies" >&2
+	@test -f build/bin/mihomo$(EXE) || test -f build/proxy-core/mihomo$(EXE) || \
+	  echo "note: no bundled proxy core (mihomo) for build/bin/cage; run 'make cage-core' before importing proxies" >&2
 
-# The bundled Mihomo core, which cage finds in _output/proxy-core/ beside
-# _output/bin/. Release scripts fetch it themselves; this is for running a
+# The bundled Mihomo core, which cage finds in build/proxy-core/ beside
+# build/bin/. Release scripts fetch it themselves; this is for running a
 # plain 'make cage' build.
 cage-core:
 ifeq ($(GOOS),darwin)
 	CAGE_CORE_ARCH=$(GOARCH) bash scripts/fetch-proxy-core.sh
 else ifeq ($(GOOS)-$(GOARCH),linux-amd64)
 	bash scripts/fetch-linux-proxy-core.sh
-	mkdir -p _output/proxy-core
-	install -m 755 _output/linux-deps/mihomo _output/proxy-core/mihomo
+	mkdir -p build/proxy-core
+	install -m 755 build/linux-deps/mihomo build/proxy-core/mihomo
 else
 	@echo "make cage-core supports macOS and Linux amd64; on Windows use scripts/build-windows.ps1" >&2; exit 1
 endif
@@ -94,13 +94,13 @@ package-windows:
 	pwsh -NoProfile -File scripts/package-windows.ps1
 
 limactl:
-	$(GO_BUILD) -o _output/bin/limactl$(EXE) github.com/lima-vm/lima/v2/cmd/limactl
-	mkdir -p _output/share/lima
+	$(GO_BUILD) -o build/bin/limactl$(EXE) github.com/lima-vm/lima/v2/cmd/limactl
+	mkdir -p build/share/lima
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath -ldflags "-s -w" \
-		-o _output/share/lima/lima-guestagent.Linux-$(GUEST_ARCH) github.com/lima-vm/lima/v2/cmd/lima-guestagent
-	rm -rf _output/share/lima/templates && cp -R third_party/lima/templates _output/share/lima/templates
+		-o build/share/lima/lima-guestagent.Linux-$(GUEST_ARCH) github.com/lima-vm/lima/v2/cmd/lima-guestagent
+	rm -rf build/share/lima/templates && cp -R third_party/lima/templates build/share/lima/templates
 ifeq ($(GOOS),darwin)
-	codesign -f -v --entitlements third_party/lima/vz.entitlements -s - _output/bin/limactl
+	codesign -f -v --entitlements third_party/lima/vz.entitlements -s - build/bin/limactl
 endif
 
 # Build each guest helper for the OS in which it will run.
@@ -161,12 +161,12 @@ fuzz:
 	done
 
 clean:
-	rm -rf _output
+	rm -rf build
 	find $(ASSETS) -mindepth 1 ! -name README -exec rm -rf {} +
 
 .PHONY: tailnet-assets
 tailnet-assets:
-	bash scripts/build-tailnet.sh linux amd64 "$(CURDIR)/_output/tailnet/cage-tailnet-linux-amd64"
-	bash scripts/build-tailnet.sh linux arm64 "$(CURDIR)/_output/tailnet/cage-tailnet-linux-arm64"
-	gzip -n -c _output/tailnet/cage-tailnet-linux-amd64 > internal/tailnetassets/assets/cage-tailnet-linux-amd64.gz
-	gzip -n -c _output/tailnet/cage-tailnet-linux-arm64 > internal/tailnetassets/assets/cage-tailnet-linux-arm64.gz
+	bash scripts/build-tailnet.sh linux amd64 "$(CURDIR)/build/tailnet/cage-tailnet-linux-amd64"
+	bash scripts/build-tailnet.sh linux arm64 "$(CURDIR)/build/tailnet/cage-tailnet-linux-arm64"
+	gzip -n -c build/tailnet/cage-tailnet-linux-amd64 > internal/tailnetassets/assets/cage-tailnet-linux-amd64.gz
+	gzip -n -c build/tailnet/cage-tailnet-linux-arm64 > internal/tailnetassets/assets/cage-tailnet-linux-arm64.gz

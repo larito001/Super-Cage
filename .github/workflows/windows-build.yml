@@ -51,7 +51,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_name }}-${{ matrix.os }}
-          path: _output/releases/*/windows/*
+          path: build/releases/*/windows/*
           if-no-files-found: error
           overwrite: true
           retention-days: 14
@@ -61,10 +61,10 @@ jobs:
         with:
           name: ${{ inputs.artifact_name }}-${{ matrix.os }}-failed-candidate
           path: |
-            _output/windows-amd64/app/**
-            _output/windows-build-*/app/**
-            _output/releases/*/windows/SuperCage-*-windows-amd64-setup-unsigned.exe
-            _output/releases/*/windows/SHA256SUMS
+            build/windows-amd64/app/**
+            build/windows-build-*/app/**
+            build/releases/*/windows/SuperCage-*-windows-amd64-setup-unsigned.exe
+            build/releases/*/windows/SHA256SUMS
           if-no-files-found: ignore
           compression-level: 0
           overwrite: true
@@ -118,12 +118,12 @@ jobs:
         with:
           name: ${{ inputs.artifact_name }}
           path: |
-            _output/releases/*/windows/SuperCage-*-windows-amd64-setup.exe
-            _output/releases/*/windows/SHA256SUMS
-            _output/releases/*/windows/mihomo-*-source.tar.gz
-            _output/releases/*/windows/qemu-*-source.tar.gz
-            _output/releases/*/windows/qemu-*-windows-full-source.*
-            _output/releases/*/windows/build-metadata.json
+            build/releases/*/windows/SuperCage-*-windows-amd64-setup.exe
+            build/releases/*/windows/SHA256SUMS
+            build/releases/*/windows/mihomo-*-source.tar.gz
+            build/releases/*/windows/qemu-*-source.tar.gz
+            build/releases/*/windows/qemu-*-windows-full-source.*
+            build/releases/*/windows/build-metadata.json
           if-no-files-found: error
           overwrite: true
           retention-days: 14

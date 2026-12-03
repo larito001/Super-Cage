@@ -46,6 +46,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-signing-verification-${{ github.run_id }}
-          path: _output/signing-check/result.json
+          path: build/signing-check/result.json
           if-no-files-found: ignore
           retention-days: 14

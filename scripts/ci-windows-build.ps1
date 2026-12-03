@@ -95,7 +95,7 @@ try {
     if ($Release) {
         Enter-CiPhase 'Corresponding sources'
         & (Join-Path $PSScriptRoot 'prepare-qemu-release.ps1')
-        $qemuSource = Join-Path $repository '_output/windows-qemu-sources/full-source.tar.gz'
+        $qemuSource = Join-Path $repository 'build/windows-qemu-sources/full-source.tar.gz'
     }
     Enter-CiPhase $(if ($Release) { 'Build and sign the application' } else { 'Build the application' })
     & (Join-Path $PSScriptRoot 'build-windows.ps1') -Release:$Release
@@ -120,7 +120,7 @@ try {
         # Linux CI installs QEMU from apt; here the start checks find the QEMU
         # this build bundled, the way cage.exe puts its runtime on PATH.
         $testPath = $env:PATH
-        $env:PATH = (Join-Path $repository '_output/windows-amd64/app/resources/runtime/qemu') + [IO.Path]::PathSeparator + $env:PATH
+        $env:PATH = (Join-Path $repository 'build/windows-amd64/app/resources/runtime/qemu') + [IO.Path]::PathSeparator + $env:PATH
         # 已知 Windows 差异，待修：以下测试揭示了产品在 Windows 上的真实缺陷，
         # 修复后从清单中移除，其余测试照常运行。
         # - TestLimaEditConcurrent：internal/vm/lima.go 的 Lima.Edit 先 os.ReadFile
@@ -132,7 +132,7 @@ try {
         } finally {
             $env:PATH = $testPath
         }
-        Invoke-BuildTool 'node' @('scripts/test-proxy-core.mjs', (Join-Path $repository '_output/windows-amd64/app/resources/mihomo.exe'))
+        Invoke-BuildTool 'node' @('scripts/test-proxy-core.mjs', (Join-Path $repository 'build/windows-amd64/app/resources/mihomo.exe'))
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/driver/qemu', '-run', 'Test(WindowsFirmwareArgument|WindowsPackagedFirmwareBeatsOldUserCopy|WHPXQEMU64Features|WindowsCPUResolution|QemuExecutionErrorWindows)$')
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/hostagent', '-run', '^TestResourceProbeCommand$')
         Invoke-BuildTool 'go' @('test', 'github.com/lima-vm/lima/v2/pkg/instance')
@@ -145,14 +145,14 @@ try {
     & (Join-Path $PSScriptRoot 'package-windows.ps1') @packageArguments
     $version = Get-CageVersion $repository
     $suffix = if ($Release) { '' } else { '-unsigned' }
-    Invoke-BuildTool 'node' @('scripts/package-size-report.mjs', (Join-Path $repository '_output/windows-amd64/app'), '--title', 'Windows amd64 application',
-        '--package', "$repository/_output/releases/$version/windows/SuperCage-$version-windows-amd64-setup$suffix.exe")
+    Invoke-BuildTool 'node' @('scripts/package-size-report.mjs', (Join-Path $repository 'build/windows-amd64/app'), '--title', 'Windows amd64 application',
+        '--package', "$repository/build/releases/$version/windows/SuperCage-$version-windows-amd64-setup$suffix.exe")
     Enter-CiPhase 'Install, update and uninstall with isolated data'
-    & (Join-Path $PSScriptRoot 'test-windows-install.ps1') -Installer "$repository/_output/releases/$version/windows/SuperCage-$version-windows-amd64-setup$suffix.exe" -RequireSignedQemu:$Release
+    & (Join-Path $PSScriptRoot 'test-windows-install.ps1') -Installer "$repository/build/releases/$version/windows/SuperCage-$version-windows-amd64-setup$suffix.exe" -RequireSignedQemu:$Release
     if ($Release) {
         Enter-CiPhase 'Signed automatic update and rollback transactions'
         & (Join-Path $PSScriptRoot 'test-windows-update-flow.ps1')
-        Invoke-BuildTool 'node' @('scripts/release-version.mjs', 'metadata', 'windows', "_output/releases/$version/windows/build-metadata.json")
+        Invoke-BuildTool 'node' @('scripts/release-version.mjs', 'metadata', 'windows', "build/releases/$version/windows/build-metadata.json")
     }
     Complete-CiPhase
 } catch {

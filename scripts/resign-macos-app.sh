@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sign an already built SuperCage.app with the Developer ID identity, notarize it and
-# place it at _output/SuperCage.app for `scripts/package-macos.sh --from-notarized-app`.
+# place it at build/SuperCage.app for `scripts/package-macos.sh --from-notarized-app`.
 #
 # The Intel App is built natively on an Intel Mac because it carries its QEMU
 # runtime. When the release identity lives on another Mac, that build is signed
@@ -20,7 +20,7 @@ if [[ -n "${CAGE_NOTARY_KEYCHAIN:-}" ]]; then notary_credentials+=(--keychain "$
 
 source_app="$(cd "$1" && pwd -P)"
 version="$(tr -d '\n\r' < VERSION)"
-destination="$PWD/_output/SuperCage.app"
+destination="$PWD/build/SuperCage.app"
 if [[ -e "$destination" ]]; then echo "$destination already exists. Move it away before signing another build." >&2; exit 1; fi
 plist="$source_app/Contents/Info.plist"
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist")" != io.github.lee-xeo.super-cage ||
@@ -34,8 +34,8 @@ fi
 codesign --verify --deep --strict "$source_app"
 if [[ -n "$(find "$source_app" -type l -print -quit)" ]]; then echo 'The App contains symbolic links; review it before signing.' >&2; exit 1; fi
 
-mkdir -p _output
-stage="$(mktemp -d "$PWD/_output/resign.XXXXXX")"
+mkdir -p build
+stage="$(mktemp -d "$PWD/build/resign.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 bundle="$stage/SuperCage.app"
 ditto "$source_app" "$bundle"

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The release and every checksum are pinned in packaging/proxy-core.json.
-directory="$PWD/_output/linux-deps"
+directory="$PWD/build/linux-deps"
 mkdir -p "$directory"
 version=$(node scripts/proxy-core.mjs get version)
 pinned_asset=$(node scripts/proxy-core.mjs get asset linux-amd64)

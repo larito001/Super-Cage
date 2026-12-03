@@ -109,7 +109,7 @@ async function main() {
   const version = sourceFile('VERSION').trim();
   assert.match(version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
   const dependencies = JSON.parse(sourceFile('packaging/windows/dependencies.json'));
-  const root = '_output/platform-publication';
+  const root = 'build/platform-publication';
   const destination = join(root, 'public');
   const files = stagePreview(join(root, 'windows', version, 'windows'), join(root, 'linux', version, 'linux'), destination, version, dependencies);
   const tag = `v${version}`;

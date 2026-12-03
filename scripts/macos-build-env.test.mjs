@@ -78,7 +78,7 @@ exit 1
     const expected = path.join(fixture.sdkDir, "MacOSX15.5.sdk");
     assert.match(res.stdout, new RegExp(`SELECTED_SDKROOT=${expected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
     assert.match(res.stderr, /The default macOS SDK is newer than this swiftc; using .*MacOSX15\.5\.sdk/);
-    const leftovers = await readdir(path.join(fixture.workDir, "_output"));
+    const leftovers = await readdir(path.join(fixture.workDir, "build"));
     assert.deepEqual(leftovers, []);
   },
 );
@@ -147,7 +147,7 @@ exit 1
     assert.match(res.stderr, /DEFAULT_SDK_MARKER/);
     assert.doesNotMatch(res.stderr, /CANDIDATE_SDK_MARKER/);
     assert.match(res.stderr, /set SDKROOT to an older installed SDK/);
-    const leftovers = await readdir(path.join(fixture.workDir, "_output"));
+    const leftovers = await readdir(path.join(fixture.workDir, "build"));
     assert.deepEqual(leftovers, []);
   },
 );

@@ -13,9 +13,9 @@ param(
 $repository = Split-Path $PSScriptRoot -Parent
 $version = Get-CageVersion $repository
 $signed = $Release -or $Sign
-if (-not $AppDirectory) { $AppDirectory = Join-Path $repository '_output/windows-amd64/app' }
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repository "_output/releases/$version/windows" }
-if (-not $DependencyCache) { $DependencyCache = Join-Path $repository '_output/windows-deps' }
+if (-not $AppDirectory) { $AppDirectory = Join-Path $repository 'build/windows-amd64/app' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repository "build/releases/$version/windows" }
+if (-not $DependencyCache) { $DependencyCache = Join-Path $repository 'build/windows-deps' }
 $AppDirectory = [IO.Path]::GetFullPath($AppDirectory)
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath (Join-Path $AppDirectory 'CageData')) { throw 'App directory contains CageData user data. Package a clean build directory; do not package an installed application.' }

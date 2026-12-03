@@ -58,7 +58,7 @@ jobs:
         run: |
           brew install glib gettext pcre2 libffi pixman pkgconf meson ninja
           brew upgrade glib gettext pcre2
-      # The runtime build is incremental inside _output/intel-runtime. The key
+      # The runtime build is incremental inside build/intel-runtime. The key
       # names only what changes its compiled files: the build script (with its
       # pinned source hashes), the SDK, the compiler, Python's minor version and
       # the Homebrew packages QEMU links or builds with. Runner image updates
@@ -80,7 +80,7 @@ jobs:
         if: ${{ !inputs.release }}
         id: runtime-cache
         with:
-          path: _output/intel-runtime
+          path: build/intel-runtime
           key: intel-runtime-${{ hashFiles('scripts/build-intel-macos-runtime.sh') }}-${{ steps.runtime-inputs.outputs.digest }}
       - name: Build the macOS application without release credentials
         env:
@@ -92,7 +92,7 @@ jobs:
         if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/supercage') && steps.runtime-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
         with:
-          path: _output/intel-runtime
+          path: build/intel-runtime
           key: ${{ steps.runtime-cache.outputs.cache-primary-key }}
       - name: Workbench checks
         run: |
@@ -113,18 +113,18 @@ jobs:
       - name: Go tests and vet
         run: |
           # Intel 上 Lima 使用 QEMU 驱动；与 internal/host/runtime_darwin_amd64.go 一致，使用随包构建的 QEMU
-          runtime="$PWD/_output/SuperCage.app/Contents/Resources/intel-macos/runtime/bin"
+          runtime="$PWD/build/SuperCage.app/Contents/Resources/intel-macos/runtime/bin"
           test -x "$runtime/qemu-system-x86_64"
           export PATH="$runtime:$PATH"
           make test-go
-          node scripts/test-proxy-core.mjs _output/proxy-core/mihomo
+          node scripts/test-proxy-core.mjs build/proxy-core/mihomo
           # The race detector run of these packages is done once, on Apple
           # Silicon (macos-build.yml); they have no amd64-only source files.
           go vet ./cmd/cage ./internal/cage ./internal/managedproxy ./internal/workbench
       - name: Native application updater
         run: bash scripts/test-app-updates.sh
       - name: External Agent CLI with an isolated profile
-        run: node scripts/agent-cli-smoke.mjs "$PWD/_output/SuperCage.app/Contents/Resources/cage"
+        run: node scripts/agent-cli-smoke.mjs "$PWD/build/SuperCage.app/Contents/Resources/cage"
       - name: Native account credential status
         run: bash scripts/test-account-device.sh
       - name: Intel QEMU, guest architecture, networking and shared files
@@ -132,16 +132,16 @@ jobs:
       - name: Dependency licenses
         run: bash scripts/licenses --check
       - name: Report what the application is made of
-        run: node scripts/package-size-report.mjs _output/SuperCage.app --title "macOS amd64 application"
+        run: node scripts/package-size-report.mjs build/SuperCage.app --title "macOS amd64 application"
       - name: Verify the application bundle
         run: |
-          codesign --verify --deep --strict _output/SuperCage.app
-          _output/SuperCage.app/Contents/Resources/cage --help
-          _output/SuperCage.app/Contents/Resources/mihomo -v
+          codesign --verify --deep --strict build/SuperCage.app
+          build/SuperCage.app/Contents/Resources/cage --help
+          build/SuperCage.app/Contents/Resources/mihomo -v
           for executable in Contents/MacOS/SuperCage Contents/Resources/cage Contents/Resources/mihomo Contents/Resources/intel-macos/runtime/bin/qemu-system-x86_64 Contents/Resources/intel-macos/runtime/bin/qemu-img; do
-            [[ "$(lipo -archs "_output/SuperCage.app/$executable")" == x86_64 ]]
+            [[ "$(lipo -archs "build/SuperCage.app/$executable")" == x86_64 ]]
           done
-          runtime=_output/SuperCage.app/Contents/Resources/intel-macos/runtime
+          runtime=build/SuperCage.app/Contents/Resources/intel-macos/runtime
           "$runtime/bin/qemu-system-x86_64" --version
           "$runtime/bin/qemu-system-x86_64" -accel help | grep -Fx hvf
           "$runtime/bin/qemu-img" --version
@@ -152,9 +152,9 @@ jobs:
         if: ${{ !inputs.release }}
         run: |
           version=$(tr -d '\r\n' < VERSION)
-          mkdir -p _output/ci-macos-test
-          archive="$PWD/_output/ci-macos-test/SuperCage-$version-macos-amd64-test.tar.gz"
-          tar -czf "$archive" -C _output SuperCage.app
+          mkdir -p build/ci-macos-test
+          archive="$PWD/build/ci-macos-test/SuperCage-$version-macos-amd64-test.tar.gz"
+          tar -czf "$archive" -C build SuperCage.app
           check=$(mktemp -d "$RUNNER_TEMP/cage-app-archive.XXXXXX")
           trap 'rm -rf "$check"' EXIT
           tar -xzf "$archive" -C "$check"
@@ -162,12 +162,12 @@ jobs:
           for executable in Contents/MacOS/SuperCage Contents/Resources/cage Contents/Resources/mihomo Contents/Resources/CageUpdateInstaller Contents/Resources/intel-macos/runtime/bin/qemu-system-x86_64 Contents/Resources/intel-macos/runtime/bin/qemu-img; do
             test -x "$check/SuperCage.app/$executable"
           done
-          (cd _output/ci-macos-test && shasum -a 256 "${archive##*/}" > SHA256SUMS)
+          (cd build/ci-macos-test && shasum -a 256 "${archive##*/}" > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.release }}
         with:
           name: ${{ inputs.artifact_name }}
-          path: _output/ci-macos-test/
+          path: build/ci-macos-test/
           if-no-files-found: error
           overwrite: true
           compression-level: 0
@@ -232,19 +232,19 @@ jobs:
         run: |
           version=$(tr -d '\r\n' < VERSION)
           source_version=$(node scripts/proxy-core.mjs get version)
-          release="$PWD/_output/releases/$version"
+          release="$PWD/build/releases/$version"
           node scripts/release-version.mjs metadata macos-intel "$release/build-metadata.json"
-          mkdir -p _output/ci-macos-release
+          mkdir -p build/ci-macos-release
           # The Apple Silicon job publishes the same pinned Mihomo source.
           # Publishing one copy avoids two downloads of a generated archive.
           test -s "$release/mihomo-$source_version-source.tar.gz"
-          cp "$release/SuperCage-$version-macos-amd64.dmg" "$release/build-metadata.json" _output/ci-macos-release/
-          grep -E "^[0-9a-f]{64}  SuperCage-$version-macos-amd64\.dmg$" "$release/SHA256SUMS" > _output/ci-macos-release/SHA256SUMS
-          (cd _output/ci-macos-release && shasum -a 256 --check SHA256SUMS)
+          cp "$release/SuperCage-$version-macos-amd64.dmg" "$release/build-metadata.json" build/ci-macos-release/
+          grep -E "^[0-9a-f]{64}  SuperCage-$version-macos-amd64\.dmg$" "$release/SHA256SUMS" > build/ci-macos-release/SHA256SUMS
+          (cd build/ci-macos-release && shasum -a 256 --check SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.artifact_name }}
-          path: _output/ci-macos-release/
+          path: build/ci-macos-release/
           if-no-files-found: error
           overwrite: true
           compression-level: 0

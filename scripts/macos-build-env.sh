@@ -5,7 +5,7 @@
 # ${swift_flags[@]+"${swift_flags[@]}"} so an empty array works under set -u
 # in the bash 3.2 that ships with macOS.
 
-macos_build_cache="$PWD/_output/cache"
+macos_build_cache="$PWD/build/cache"
 swift_flags=()
 
 macos_writable_directory() {
@@ -19,7 +19,7 @@ macos_writable_directory() {
 
 macos_prepare_caches() {
   # macOS mktemp ignores TMPDIR for default templates; the scripts pass
-  # templates under _output, so only tool caches need redirecting here.
+  # templates under build, so only tool caches need redirecting here.
   if ! macos_writable_directory "${npm_config_cache:-$HOME/.npm}"; then
     export npm_config_cache="$macos_build_cache/npm"
     mkdir -p "$npm_config_cache"
@@ -129,9 +129,9 @@ macos_select_compatible_sdk() {
 }
 
 macos_check_toolchain() {
-  mkdir -p "$PWD/_output"
+  mkdir -p "$PWD/build"
   local probe
-  probe="$(mktemp -d "$PWD/_output/toolchain-check.XXXXXX")"
+  probe="$(mktemp -d "$PWD/build/toolchain-check.XXXXXX")"
   # cgo links against the default SDK. Command Line Tools can install an SDK
   # newer than their clang understands (tapi: unknown architecture arm64e.x1) or
   # newer than their swiftc can import (this SDK is not supported by the compiler).

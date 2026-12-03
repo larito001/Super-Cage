@@ -12,7 +12,7 @@ const destination = process.argv[2];
 const offline = process.env.CAGE_CLOUD_KIT;
 async function prepareCore() {
   const {mihomo} = JSON.parse(fs.readFileSync("packaging/linux/dependencies.json"));
-  const archive = await fetchBuildArtifact(mihomo.url, mihomo.sha256, path.resolve("_output/linux-deps", mihomo.file));
+  const archive = await fetchBuildArtifact(mihomo.url, mihomo.sha256, path.resolve("build/linux-deps", mihomo.file));
   return { archive, checksum: mihomo.sha256 };
 }
 if (destination === "--prefetch") {

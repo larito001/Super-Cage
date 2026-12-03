@@ -19,8 +19,8 @@ function Assert-NoCageDataInBuildOutput {
 }
 
 $repository = Split-Path $PSScriptRoot -Parent
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repository '_output/windows-amd64/app' }
-if (-not $DependencyCache) { $DependencyCache = Join-Path $repository '_output/windows-deps' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repository 'build/windows-amd64/app' }
+if (-not $DependencyCache) { $DependencyCache = Join-Path $repository 'build/windows-deps' }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath (Join-Path $OutputDirectory 'Uninstall.exe')) { throw 'Do not build over an installed application. Choose a separate output directory and use the installer to upgrade.' }
 Assert-NoCageDataInBuildOutput $OutputDirectory
@@ -54,7 +54,7 @@ $node = $tools['Node.js']
 $sevenZip = $tools['7-Zip']
 Assert-SevenZipFormats $sevenZip
 $dependencies = Get-Content -LiteralPath (Join-Path $repository 'packaging/windows/dependencies.json') -Raw | ConvertFrom-Json
-$stage = Join-Path $repository ("_output/windows-build-" + [guid]::NewGuid().ToString('N'))
+$stage = Join-Path $repository ("build/windows-build-" + [guid]::NewGuid().ToString('N'))
 $retainStage = $false
 $savedGoOS, $savedGoArch, $savedCGO = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
 New-Item -ItemType Directory -Path $stage -Force | Out-Null

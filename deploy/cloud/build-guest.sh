@@ -8,7 +8,7 @@ case "$(uname -s)/$(uname -m)" in
   Linux/x86_64|Linux/aarch64) ;;
   *) echo 'Build the guest image on x86_64 or aarch64 Linux.' >&2; exit 1 ;;
 esac
-cage_binary="${CAGE_SERVER_BINARY:-$PWD/_output/bin/cage}"
+cage_binary="${CAGE_SERVER_BINARY:-$PWD/build/bin/cage}"
 cage_engine="${CAGE_CONTAINER_ENGINE:-$HOME/.super-cage/container-engine/tools/docker}"
 cage_socket="${DOCKER_HOST:-unix:///run/user/$(id -u)/cage-container-engine/docker.sock}"
 cage_tag="${CAGE_GUEST_IMAGE_TAG:-cage-guest:development}"
@@ -20,7 +20,7 @@ cage_tag="${CAGE_GUEST_IMAGE_TAG:-cage-guest:development}"
 }
 [[ "$cage_tag" =~ ^[a-z0-9][a-z0-9./:_-]*$ ]] || { echo 'Invalid local image tag.' >&2; exit 1; }
 
-cage_evidence=${CAGE_IMAGE_BUILD_DIR:-"$PWD/_output/cloud-images"}
+cage_evidence=${CAGE_IMAGE_BUILD_DIR:-"$PWD/build/cloud-images"}
 mkdir -p "$cage_evidence"
 cage_stage=$(mktemp -d "$cage_evidence/build.XXXXXX")
 chmod 0700 "$cage_stage"

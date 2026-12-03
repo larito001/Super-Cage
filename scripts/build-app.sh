@@ -10,7 +10,7 @@ if [[ "${1:-}" == --intel-macos-test ]]; then
   bundle_id+=.intel-macos-test
   app_name='SuperCage Intel'
 fi
-build_output="${CAGE_BUILD_OUTPUT:-$PWD/_output/$app_name.app}"
+build_output="${CAGE_BUILD_OUTPUT:-$PWD/build/$app_name.app}"
 if [[ "$build_output" != /*.app ]]; then echo 'CAGE_BUILD_OUTPUT must be an absolute .app path.' >&2; exit 2; fi
 check_destination() {
   local target="$1"
@@ -53,7 +53,7 @@ export MACOSX_DEPLOYMENT_TARGET=14.0
 export CGO_CFLAGS="${CGO_CFLAGS:-} -mmacosx-version-min=14.0"
 export CGO_LDFLAGS="${CGO_LDFLAGS:-} -mmacosx-version-min=14.0"
 command -v uv >/dev/null || { echo 'Building the workbench requires uv: https://docs.astral.sh/uv/getting-started/installation/' >&2; exit 1; }
-mkdir -p _output
+mkdir -p build
 source scripts/macos-build-env.sh
 macos_check_node
 macos_prepare_caches
@@ -74,7 +74,7 @@ or the Go 1.27.3 toolchain for tools/tailnet), point Go at reachable mirrors and
 EOF
   exit 1
 fi
-_output/bin/cage verify-web-assets
+build/bin/cage verify-web-assets
 # A File Provider can restore FinderInfo between signing individual binaries
 # and signing the outer bundle. Assemble and sign outside the checkout.
 build_stage="$(mktemp -d "${TMPDIR:-/tmp}/cage-app-build.XXXXXX")"
@@ -94,12 +94,12 @@ bundle="$build_stage/SuperCage.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework WebKit -framework Security -framework LocalAuthentication -framework UserNotifications desktop/Cage.swift desktop/InterfaceLanguage.swift desktop/MacKeyboard.swift desktop/NativeInput.swift desktop/Updates.swift desktop/AccountDevice.swift -o "$bundle/Contents/MacOS/SuperCage"
 xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} -O -target "$(uname -m)-apple-macosx14.0" -parse-as-library -framework Cocoa -framework Security desktop/Updates.swift desktop/UpdateInstaller.swift -o "$bundle/Contents/Resources/CageUpdateInstaller"
-cp _output/bin/cage "$bundle/Contents/Resources/cage"
+cp build/bin/cage "$bundle/Contents/Resources/cage"
 if [[ "$(uname -m)" == x86_64 ]]; then
   bash scripts/build-intel-macos-runtime.sh "$bundle/Contents/Resources/intel-macos"
 fi
 node scripts/bundle-cloud-kit.mjs "$bundle/Contents/Resources"
-cp _output/proxy-core/mihomo "$bundle/Contents/Resources/mihomo"
+cp build/proxy-core/mihomo "$bundle/Contents/Resources/mihomo"
 for executable in "$bundle/Contents/MacOS/SuperCage" "$bundle/Contents/Resources/CageUpdateInstaller" "$bundle/Contents/Resources/cage" "$bundle/Contents/Resources/mihomo"; do
   minimum="$(otool -l "$executable" | awk '$1 == "minos" {print $2}')"
   if [[ -z "$minimum" ]] || ! awk -v version="$minimum" 'BEGIN {split(version,v,"."); exit !(v[1] < 14 || (v[1] == 14 && v[2] == 0 && v[3]+0 == 0))}'; then
@@ -108,12 +108,12 @@ for executable in "$bundle/Contents/MacOS/SuperCage" "$bundle/Contents/Resources
   fi
 done
 mkdir -p "$bundle/Contents/Resources/licenses/mihomo"
-cp _output/proxy-core/LICENSE _output/proxy-core/NOTICE "$bundle/Contents/Resources/licenses/mihomo/"
+cp build/proxy-core/LICENSE build/proxy-core/NOTICE "$bundle/Contents/Resources/licenses/mihomo/"
 node scripts/collect-app-licenses.mjs "$bundle/Contents/Resources/licenses"
 # 先编译再运行图标生成器：仅装 Command Line Tools 时，Swift 解释器的 JIT 可能解析不到 AppKit 符号（#687）
 xcrun swiftc ${swift_flags[@]+"${swift_flags[@]}"} desktop/Icon.swift -o "$build_stage/cage-icon"
-"$build_stage/cage-icon" logo.png _output/Cage.iconset
-iconutil -c icns _output/Cage.iconset -o "$bundle/Contents/Resources/Cage.icns"
+"$build_stage/cage-icon" logo.png build/Cage.iconset
+iconutil -c icns build/Cage.iconset -o "$bundle/Contents/Resources/Cage.icns"
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -179,11 +179,11 @@ if [[ -d "$publish_stage/previous.app" ]]; then rm -rf "$publish_stage/previous.
 if [[ "${1:-}" == --install ]]; then
   printf 'Installed: %s\n' "$app_destination"
   node scripts/cleanup-apps.mjs --keep "$app_destination" \
-    --root "$build_output" --root "$PWD/_output" --root "$HOME/Applications" \
+    --root "$build_output" --root "$PWD/build" --root "$HOME/Applications" \
     --root /Applications --root "$HOME/.super-cage-validation"
 else
   printf 'Built: %s\n' "$app_destination"
   if [[ -z "${CAGE_BUILD_OUTPUT:-}" && "${1:-}" != --intel-macos-test ]]; then
-    node scripts/cleanup-apps.mjs --keep "$app_destination" --root "$PWD/_output"
+    node scripts/cleanup-apps.mjs --keep "$app_destination" --root "$PWD/build"
   fi
 fi

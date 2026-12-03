@@ -12,7 +12,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.CAGE_PLAYWRIGHT_MODULE || "playwright");
 const run = promisify(execFile);
 const root = path.resolve(import.meta.dirname, "../..");
-const appBundle = process.env.CAGE_QA_APP_BUNDLE || path.join(root, "_output/SuperCage.app");
+const appBundle = process.env.CAGE_QA_APP_BUNDLE || path.join(root, "build/SuperCage.app");
 const executable = path.join(appBundle, "Contents/Resources/cage");
 const output = path.join(root, "docs/test-reports/2026-10-31-managed-proxy");
 await fs.mkdir(output, { recursive: true });

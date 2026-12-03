@@ -39,13 +39,13 @@ jobs:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.run_id }}
           name: cage-windows-amd64-test-windows-2025
-          path: _output/platform-publication/windows
+          path: build/platform-publication/windows
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ inputs.run_id }}
           name: cage-linux-amd64-test
-          path: _output/platform-publication/linux
+          path: build/platform-publication/linux
       - name: Verify and add platform packages to the existing version release
         id: publish
         env:

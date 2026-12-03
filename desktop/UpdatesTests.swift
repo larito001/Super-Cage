@@ -330,7 +330,7 @@ enum UpdatesTests {
             let homeApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/SuperCage.app")
             try expect(CageUpdateFiles.isInstalledApplicationsPath(URL(fileURLWithPath: "/Applications/SuperCage.app")), "/Applications/SuperCage.app must be recognized")
             try expect(CageUpdateFiles.isInstalledApplicationsPath(homeApps), "~/Applications/SuperCage.app must be recognized")
-            try expect(!CageUpdateFiles.isInstalledApplicationsPath(root.appendingPathComponent("_output/SuperCage.app")), "local _output build must not be treated as installed")
+            try expect(!CageUpdateFiles.isInstalledApplicationsPath(root.appendingPathComponent("build/SuperCage.app")), "local build build must not be treated as installed")
             try expect(!CageUpdateFiles.isInstalledApplicationsPath(URL(fileURLWithPath: "/Volumes/SuperCage/SuperCage.app")), "DMG volume path must not be treated as installed")
             try expect(!CageUpdateFiles.isInstalledApplicationsPath(URL(fileURLWithPath: "/Applications/Nested/SuperCage.app")), "nested directory under /Applications must not be treated as installed")
 

@@ -20,7 +20,7 @@ foreach ($name in @('CAGE_ESIGNER_USERNAME', 'CAGE_ESIGNER_PASSWORD', 'CAGE_ESIG
 }
 Assert-WindowsSigningConfiguration
 $repository = Split-Path $PSScriptRoot -Parent
-$reportDirectory = Join-Path $repository '_output/signing-check'
+$reportDirectory = Join-Path $repository 'build/signing-check'
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('cage-signing-check-' + [guid]::NewGuid().ToString('N'))
 $report = [ordered]@{ status = 'failed'; commit = $env:GITHUB_SHA; windowsTrustTested = $false; installationTested = $false }
 $savedCertificate = $env:CAGE_WINDOWS_CERT_SHA1

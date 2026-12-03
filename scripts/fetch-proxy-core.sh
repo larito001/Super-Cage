@@ -14,7 +14,7 @@ pinned_license=$(node scripts/proxy-core.mjs get license)
 IFS=$'\t' read -r asset asset_url checksum <<< "$pinned_asset"
 IFS=$'\t' read -r source_file source_url source_checksum <<< "$pinned_source"
 IFS=$'\t' read -r license_url license_checksum <<< "$pinned_license"
-directory=_output/proxy-core
+directory=build/proxy-core
 mkdir -p "$directory"
 archive="$directory/$asset"
 node scripts/fetch-build-artifact.mjs "$asset_url" "$checksum" "$archive"

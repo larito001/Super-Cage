@@ -16,7 +16,7 @@ const secretNames = ['CAGE_ESIGNER_PASSWORD', 'CAGE_ESIGNER_TOTP_SECRET'];
 const providerCodes = ['server_error', 'invalid_grant', 'invalid_client', 'access_denied', 'unauthorized', 'invalid_request', 'invalid_otp', 'malware_detected'];
 const rejectedOrUncertain = /timeout|timed out|abort|cancel|invalid_grant|invalid_client|access_denied|unauthorized|(?:otp|totp|authentication|authorization|credential|password)[^\n]*(?:invalid|expired|failed|rejected)|(?:invalid|expired|failed|rejected)[^\n]*(?:otp|totp|authentication|credential|password)/i;
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const toolDirectory = () => resolve(process.env.CAGE_ESIGNER_TOOL_DIR || join(root, '_output/esigner', `CodeSignTool-v${pin.version}`));
+const toolDirectory = () => resolve(process.env.CAGE_ESIGNER_TOOL_DIR || join(root, 'build/esigner', `CodeSignTool-v${pin.version}`));
 
 export function javaArgument(value) {
   // Java launcher @files, not a shell. Quotes/backslashes must round-trip literally.

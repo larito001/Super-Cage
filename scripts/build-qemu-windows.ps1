@@ -9,7 +9,7 @@ param(
 . (Join-Path $PSScriptRoot 'windows-common.ps1')
 if (-not $IsWindows) { throw 'Build the Windows QEMU runtime in an MSYS2 UCRT64 environment on Windows.' }
 $repository = Split-Path $PSScriptRoot -Parent
-if (-not $DependencyCache) { $DependencyCache = Join-Path $repository '_output/windows-deps' }
+if (-not $DependencyCache) { $DependencyCache = Join-Path $repository 'build/windows-deps' }
 if ($UseFingerprintCache -and $OutputDirectory) { throw 'UseFingerprintCache selects its own QEMU output directory.' }
 $DependencyCache = [IO.Path]::GetFullPath($DependencyCache)
 $dependencies = Get-Content -LiteralPath (Join-Path $repository 'packaging/windows/dependencies.json') -Raw | ConvertFrom-Json

@@ -65,7 +65,7 @@ fi
 cd "$(dirname "$0")/.."
 [[ $(uname -s) == Darwin && $(uname -m) == x86_64 && $# == 1 && $1 == /* && ! -e $1 ]] || exit 2
 destination=$1
-cache="$PWD/_output/intel-runtime"
+cache="$PWD/build/intel-runtime"
 mkdir -p "$cache/downloads" "$cache/source"
 download() {
     download_to "$cache/downloads" "$@"

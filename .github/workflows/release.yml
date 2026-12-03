@@ -135,19 +135,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: release-macos
-          path: _output/release-artifacts/macos
+          path: build/release-artifacts/macos
       - uses: actions/download-artifact@v4
         with:
           name: release-macos-intel
-          path: _output/release-artifacts/macos-intel
+          path: build/release-artifacts/macos-intel
       - uses: actions/download-artifact@v4
         with:
           name: release-windows
-          path: _output/release-artifacts/windows
+          path: build/release-artifacts/windows
       - uses: actions/download-artifact@v4
         with:
           name: release-linux
-          path: _output/release-artifacts/linux
+          path: build/release-artifacts/linux
       - name: Verify all platforms, promote atomically, then publish complete assets
         id: release
         env:

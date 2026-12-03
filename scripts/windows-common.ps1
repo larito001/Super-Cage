@@ -14,7 +14,7 @@ function Get-WindowsWorkbenchTestBase {
     if ($env:RUNNER_TEMP) { return [IO.Path]::GetFullPath($env:RUNNER_TEMP) }
     if ($WorkbenchProfile) {
         # The smoke profile includes project storage, which Cage rejects inside AppData.
-        return Join-Path (Split-Path $PSScriptRoot -Parent) '_output/workbench-smoke'
+        return Join-Path (Split-Path $PSScriptRoot -Parent) 'build/workbench-smoke'
     }
     return [IO.Path]::GetTempPath()
 }

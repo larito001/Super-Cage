@@ -13,7 +13,7 @@ case "$(uname -m)" in arm64|aarch64) arch=arm64 ;; x86_64) arch=amd64 ;; *) echo
 version="$(tr -d '\r\n' < VERSION)"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]] || { echo 'Invalid VERSION.' >&2; exit 1; }
 short_version="${version%%-*}"
-output_root="$PWD/_output/client-$platform-$arch"
+output_root="$PWD/build/client-$platform-$arch"
 mkdir -p "$output_root"
 stage="$(mktemp -d "$output_root/.stage.XXXXXX")"
 trap 'rm -rf "$stage"' EXIT

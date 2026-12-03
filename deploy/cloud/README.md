@@ -65,7 +65,7 @@ cage_engine="$HOME/.super-cage/container-engine/tools/docker"
 
 ## 构建完整客体镜像
 
-先从同一份源码构建 Linux SuperCage 后端：`make cage GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。构建会生成工作台资产及 `_output/bin/cage`；不运行发布或版本修改流程。
+先从同一份源码构建 Linux SuperCage 后端：`make cage GOOS=linux GOARCH=amd64 CGO_ENABLED=0`。构建会生成工作台资产及 `build/bin/cage`；不运行发布或版本修改流程。
 
 Linux ARM64（aarch64）服务器可在本机原生构建：后端改用 `GOARCH=arm64`，并自备 rootless Docker 与 ARM64 的 Mihomo，`build-guest.sh` 接受 `aarch64`，基础镜像为同一固定 digest 的多平台清单。项目 CI 与桌面端一键部署只覆盖 amd64；ARM64 构建由社区实测（[#449](https://github.com/larito001/Super-Cage/issues/449)），未纳入官方验证，产物不得与 amd64 的发行文件混用。
 
@@ -76,7 +76,7 @@ Linux ARM64（aarch64）服务器可在本机原生构建：后端改用 `GOARCH
 使用[完整镜像构建脚本](build-guest.sh)建立本次构建独占的父 slice、网络和容器。脚本检查实际 rootless 引擎和父层上限，再执行共同安装脚本；命名带唯一后缀，避免覆盖已有环境。
 
 ```sh
-CAGE_SERVER_BINARY="$PWD/_output/bin/cage" \
+CAGE_SERVER_BINARY="$PWD/build/bin/cage" \
 CAGE_CONTAINER_ENGINE="$cage_engine" \
   bash deploy/cloud/build-guest.sh
 ```
@@ -85,9 +85,9 @@ CAGE_CONTAINER_ENGINE="$cage_engine" \
 
 ```sh
 # CAGE_BUILD_CONTAINER 是本次新建的镜像构建容器，须由操作者明确指定。
-_output/bin/cage container-install-script tools |
+build/bin/cage container-install-script tools |
   "$cage_engine" exec --interactive --user cage --workdir /home/cage "$CAGE_BUILD_CONTAINER" bash -l
-_output/bin/cage container-install-script services |
+build/bin/cage container-install-script services |
   "$cage_engine" exec --interactive --user cage --workdir /home/cage "$CAGE_BUILD_CONTAINER" zsh -l
 ```
 
@@ -105,7 +105,7 @@ exec /sbin/init
 
 提交完整镜像前，仅清理本次新建构建容器：停止 SSH 和 SuperCage 服务，移除生成的 SSH host keys、`cage_authorized_keys`、journal、APT 缓存和临时下载，将 `/etc/machine-id` 清空。确认其中没有账户文件、浏览器控制凭据、浏览器密码、Claude 登录态、代理凭据或用户项目，再停止并提交镜像，记录 SHA-256 image ID。不得对已有工作环境执行这一清理；已有容器的整个可写文件系统都属于持久数据。
 
-脚本默认生成本地 `cage-guest:development` 镜像，并在 `_output/cloud-images/build.*` 保存 image ID、导出的 `cage-guest.tar`、`SHA256SUMS`、安装脚本和日志。成功后只回收当轮创建的构建容器与网络；失败时保留它们供检查。没有推送镜像、创建 Git 标签或发布版本的步骤。
+脚本默认生成本地 `cage-guest:development` 镜像，并在 `build/cloud-images/build.*` 保存 image ID、导出的 `cage-guest.tar`、`SHA256SUMS`、安装脚本和日志。成功后只回收当轮创建的构建容器与网络；失败时保留它们供检查。没有推送镜像、创建 Git 标签或发布版本的步骤。
 
 离线准备了相同 Debian 基底时，可用 `CAGE_GUEST_BASE_IMAGE` 指定已经校验的本地 image ID；它必须固定为 SHA-256。需要其他 Debian 镜像站时，`CAGE_DEBIAN_MIRROR` 接受 HTTP(S) 源站地址，例如 `http://mirrors.aliyun.com`，APT 签名验证保持开启。[软件源恢复脚本](restore-apt-sources.sh)在提交镜像前校验并恢复 Debian 主仓库和安全仓库的官方 URI，保留发行版、组件与签名密钥配置，不改 NodeSource 等其他来源。
 

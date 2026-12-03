@@ -5,7 +5,7 @@
 param([string]$DependencyCache)
 . (Join-Path $PSScriptRoot 'windows-common.ps1')
 $repository = Split-Path $PSScriptRoot -Parent
-if (-not $DependencyCache) { $DependencyCache = Join-Path $repository '_output/windows-deps' }
+if (-not $DependencyCache) { $DependencyCache = Join-Path $repository 'build/windows-deps' }
 $dependencies = Get-Content (Join-Path $repository 'packaging/windows/dependencies.json') -Raw | ConvertFrom-Json
 foreach ($name in @('mihomo', 'mihomoSource', 'openssh', 'qemu', 'webview2', 'qemuKeycodemap')) {
     $path = Get-VerifiedDependency $dependencies.$name $DependencyCache

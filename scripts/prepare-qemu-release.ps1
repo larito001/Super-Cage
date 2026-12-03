@@ -12,7 +12,7 @@ $runtime = & (Join-Path $PSScriptRoot 'build-qemu-windows.ps1') -MsysDirectory $
 $runtimeIdentity = Get-Content (Join-Path $runtime 'cage-build.json') -Raw | ConvertFrom-Json
 $runtimeManifestHash = (Get-FileHash -LiteralPath (Join-Path $runtime 'cage-build.json') -Algorithm SHA256).Hash
 $collectorHash = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'bundle-qemu-sources.sh') -Algorithm SHA256).Hash + (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-$directory = Join-Path $repository '_output/windows-qemu-sources'
+$directory = Join-Path $repository 'build/windows-qemu-sources'
 $archive = Join-Path $directory 'full-source.tar.gz'
 $record = Join-Path $directory 'source-identity.json'
 if ((Test-Path -LiteralPath $record) -and (Test-Path -LiteralPath $archive)) {

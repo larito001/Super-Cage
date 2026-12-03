@@ -278,8 +278,8 @@ async function main() {
     await output({ version: prepared.version, commit_sha: prepared.commitSha, source_sha: prepared.sourceSha });
     console.log(`Prepared v${prepared.version} from ${prepared.sourceSha}; candidate ${prepared.commitSha}.`);
   } else if (process.argv[2] === 'publish') {
-    const directory = resolve('_output/release-artifacts');
-    const destination = resolve('_output/publish');
+    const directory = resolve('build/release-artifacts');
+    const destination = resolve('build/publish');
     await assembleRelease({ directory, output: destination, version: context.version, commitSha: context.commitSha });
     const files = await releaseFiles(destination);
     const release = await publishRelease({ api, root: repoRoot, files, ...context,

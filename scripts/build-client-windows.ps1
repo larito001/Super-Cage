@@ -13,8 +13,8 @@ $dotnet = Get-BuildCommand @('dotnet')
 $node = Get-BuildCommand @('node')
 $npm = Get-BuildCommand @('npm.cmd', 'npm')
 $dependencies = Get-Content -LiteralPath (Join-Path $repository 'packaging/windows/dependencies.json') -Raw | ConvertFrom-Json
-if (-not $DependencyCache) { $DependencyCache = Join-Path $repository '_output/windows-deps' }
-$outputRoot = Join-Path $repository '_output/client-windows-amd64'
+if (-not $DependencyCache) { $DependencyCache = Join-Path $repository 'build/windows-deps' }
+$outputRoot = Join-Path $repository 'build/client-windows-amd64'
 New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
 $id = [guid]::NewGuid().ToString('N')
 $stage = Join-Path $outputRoot ('.stage-' + $id)
