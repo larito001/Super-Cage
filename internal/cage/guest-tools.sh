@@ -196,6 +196,7 @@ cage_install_tool() (
       artifact=mise.tar.gz
       ;;
     codex)
+      if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Codex CLI..."; fi
       export npm_config_fetch_retries=3 npm_config_fetch_timeout=120000
       npm install --registry=https://registry.npmjs.org --prefix "$HOME/.local" --global @openai/codex@latest </dev/null
       "$HOME/.local/bin/codex" --version
@@ -203,6 +204,7 @@ cage_install_tool() (
       exit 0
       ;;
     agy)
+      if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Antigravity CLI..."; fi
       local manifest
       manifest="$(cage_curl_download - --proto '=https' --proto-redir '=https' --tlsv1.2 --fail --location --connect-timeout 15 "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_${arch}.json" </dev/null)"
       wanted="$(printf '%s' "$manifest" | jq -er '.version | select(type == "string") | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
@@ -212,6 +214,7 @@ cage_install_tool() (
       artifact=agy.tar.gz
       ;;
     claude)
+      if [ "${CAGE_SETUP_PROGRESS:-}" = 1 ]; then echo "Installing Claude Code..."; fi
       if [ "$arch" = amd64 ] && [ -r /proc/cpuinfo ] && ! grep -Eq '^flags[[:space:]]*:.*[[:space:]]sse4_2([[:space:]]|$)' /proc/cpuinfo; then
         echo 'Claude Code 需要 SSE4.2 指令。当前 x86_64 客机未提供该指令，请检查宿主 CPU、虚拟化平台和虚拟 CPU 配置后重启环境。' >&2
         exit 1
